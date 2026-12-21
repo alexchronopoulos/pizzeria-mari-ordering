@@ -208,12 +208,10 @@ def _slots(
     day: date,
     menu: MenuSnapshot | None = None,
     counts: dict[str, int] | None = None,
-    *,
-    required_pizzas: int | None = None,
 ) -> list[dict]:
     menu = menu or _menu()
-    if required_pizzas is None:
-        required_pizzas = max(1, cart_totals(_cart(), menu.items_by_id)["pizza_count"])
+    items_by_id = menu.items_by_id
+    required_pizzas = max(1, cart_totals(_cart(), items_by_id)["pizza_count"])
     counts = _pizza_counts(menu) if counts is None else counts
     results = []
     for slot in pickup_slots_for_date(
@@ -1028,8 +1026,6 @@ def checkout():
                             code=303,
                         )
 
-                    from .pickup_time import payment_note
-
                     result = commerce.create_checkout(
                         attempt_id=attempt_id,
                         lines=hydrated_lines,
@@ -1038,10 +1034,6 @@ def checkout():
                         customer=customer,
                         notes=notes,
                         redirect_url=_checkout_return_url(attempt_id),
-                        payment_note=payment_note(
-                            attempt_id, selected,
-                            cart_totals(lines, items_by_id)["pizza_count"],
-                        ),
                     )
                     pending_checkout.update(
                         {
@@ -1440,15 +1432,6 @@ def checkout_complete():
             )
         )
     selected = datetime.fromisoformat(pending["service_at"])
-    # The receipt link may have been used on another device before this return.
-    if payment_mode == "hosted" and current_app.config["PICKUP_TIME_CHANGES_ENABLED"]:
-        for fulfillment in order_data.get("fulfillments", []):
-            if fulfillment.get("type") == "PICKUP":
-                raw = (fulfillment.get("pickup_details") or {}).get("pickup_at")
-                live = commerce._parse_datetime(raw)
-                if live and live.tzinfo:
-                    selected = live.astimezone(commerce.timezone)
-                break
     order = SimpleNamespace(
         id=order_data["id"],
         confirmation_code=order_data["id"][-8:].upper(),

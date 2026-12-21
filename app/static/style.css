@@ -399,12 +399,6 @@ a { color: inherit; }
 .confirmation-time { font-size: 1.12rem; }
 .confirmation-details { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 20px; margin: 28px 0; padding: 18px; text-align: left; background: var(--yellow); border: 2px solid var(--ink); }
 .confirmation-details strong { text-align: right; }
-.pickup-change { margin-block: clamp(24px, 6vw, 70px); overflow-wrap: anywhere; }
-.pickup-change form { margin-top: 16px; }
-.pickup-change select { display: block; margin: 8px auto 16px; width: 100%; max-width: 320px; font: inherit; padding: 12px; background: white; border: 2px solid var(--ink); }
-.pickup-change .button { width: 100%; max-width: 320px; }
-.pickup-change .confirmation-mark { margin-top: 18px; }
-.pickup-help { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
 .payment-pending-shell { text-align: left; }
 .payment-pending-shell h1 { max-width: 560px; }
 .pending-actions { display: grid; gap: 14px; margin-top: 28px; }

@@ -2,7 +2,7 @@
 
 A simple Flask ordering portal that uses Square as its business-data system of record while enforcing Pizzeria Mari's cart and pickup-slot rules.
 
-## Current v0.19.2 capabilities
+## Current v0.19.1 capabilities
 
 - Orders through seven days in advance with configurable 15-minute pickup times.
 - Recurring weekday and one-date pickup schedules with a separate pizza capacity for each time range.
@@ -101,8 +101,6 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 `PUBLIC_BASE_URL` is the exact origin the buyer's browser should return to after Square, with no path or trailing slash. Production requires HTTPS. Square's [Sandbox test cards](https://developer.squareup.com/docs/devtools/sandbox/payments) can then create paid scheduled orders in the Sandbox account.
 
 The default payment choice creates a one-use Square payment link. Square shows tipping and eligible coupon controls, collects payment, emails its receipt, and redirects the buyer to this app for verified confirmation.
-
-Optional [pickup time changes](DEPLOYMENT.md#optional-same-day-time-change-pilot) add a private link to the Square payment note for new eligible hosted orders. The link is bound to the original scheduled time; it stops working when that time changes or comes within 45 minutes. Only another time on the same local date more than 45 minutes away may be confirmed. The site never changes items, totals or payments through this link.
 
 When `SQUARE_APPLICATION_ID` is set, checkout also offers **Pay with a Gift Card**. That path creates one scheduled Square order as a `DRAFT`, tokenizes the gift card directly with Square, opens the order only when payment is submitted, accepts a partial authorization when needed, and collects the remainder through Square's embedded card field. `PayOrder` then captures all approved payments together, so Square Dashboard shows one order with both tenders. Abandoning the gift-card page leaves only a draft, which the Production Dashboard already ignores.
 
