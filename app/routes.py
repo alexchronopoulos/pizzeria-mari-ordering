@@ -14,7 +14,6 @@ from flask import (
     abort,
     current_app,
     jsonify,
-    make_response,
     redirect,
     render_template,
     request,
@@ -209,12 +208,10 @@ def _slots(
     day: date,
     menu: MenuSnapshot | None = None,
     counts: dict[str, int] | None = None,
-    *,
-    required_pizzas: int | None = None,
 ) -> list[dict]:
     menu = menu or _menu()
-    if required_pizzas is None:
-        required_pizzas = max(1, cart_totals(_cart(), menu.items_by_id)["pizza_count"])
+    items_by_id = menu.items_by_id
+    required_pizzas = max(1, cart_totals(_cart(), items_by_id)["pizza_count"])
     counts = _pizza_counts(menu) if counts is None else counts
     results = []
     for slot in pickup_slots_for_date(
@@ -1451,13 +1448,8 @@ def checkout_complete():
         payment_mode=payment_mode,
         pickup_at=selected.isoformat(),
     )
-    from .adjustments import remember_order
-
-    response = make_response()
-    manage_key = remember_order(response, pending, order_data, result.get("payments", []))
-    response.set_data(render_template(
+    return render_template(
         "confirmation.html",
-        manage_key=manage_key,
         order=order,
         customer_name=customer_name,
         customer_email=customer_email,
@@ -1466,5 +1458,4 @@ def checkout_complete():
         demo_mode=False,
         receipt_url=(payment or {}).get("receipt_url"),
         payment_mode=payment_mode,
-    ))
-    return response
+    )

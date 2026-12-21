@@ -2,7 +2,7 @@
 
 A simple Flask ordering portal that uses Square as its business-data system of record while enforcing Pizzeria Mari's cart and pickup-slot rules.
 
-## Current v0.19.0 capabilities
+## Current v0.19.1 capabilities
 
 - Orders through seven days in advance with configurable 15-minute pickup times.
 - Recurring weekday and one-date pickup schedules with a separate pizza capacity for each time range.
@@ -185,12 +185,6 @@ SQUARE_CATALOG_CACHE_SECONDS=30
 ```
 
 Pickup availability is intentionally simple. The site reads scheduled orders from Square and counts paid `OPEN` and `COMPLETED` orders. One result supplies every date in the pickup picker, and a five-second in-process cache collapses duplicate reads made by closely spaced page and picker requests. Cart edits use the remaining capacity from the page the customer just reviewed. Unpaid hosted-checkout drafts and unfinished app-created gift-card orders are ignored, so an abandoned checkout cannot block a pickup time. There is no database, webhook, background cleanup, expiration job, or checkout-capacity recheck.
-
-## Customer order changes
-
-`ORDER_CHANGES_ENABLED=false` by default. Read the [rollout and incident checklist](DEPLOYMENT.md#customer-order-changes) before enabling. Only new, verified single-card hosted orders can be changed from the checkout browser. No receipt, order number or public URL alone authorizes a change. Reviews expire in ten minutes. Both current and new pickup must be more than 45 minutes away.
-
-Square retains the original purchase. Item removal refunds the original Square line totals (including taxes, discounts and modifiers) without reducing the tip. Canceling refunds the remaining balance including tip and cancels the pickup fulfillment. No automatic inventory restock or reissued receipt. Gift cards, split tenders, externally refunded orders, prepared orders and unreconciled changes need staff assistance.
 
 ## Testing gift-card payments
 

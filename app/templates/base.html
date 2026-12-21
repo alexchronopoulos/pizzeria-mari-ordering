@@ -16,7 +16,6 @@
         <img src="{{ url_for('static', filename='images/pizzeria-mari-logo-cream.png') }}" alt="Pizzeria Mari">
       </a>
       <div class="header-meta">
-        {% if managed_orders or manage_key %}<a href="{{ url_for('adjustments.index') }}">My orders</a>{% endif %}
         <span>625 River St · Troy, NY</span>
         <a href="{{ url_for('storefront.index') }}#cart">Cart</a>
       </div>
