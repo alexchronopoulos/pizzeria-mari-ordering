@@ -1038,6 +1038,20 @@ class SquareCommerce:
             location_id=self.location_id,
             created_after=created_after,
         )
+        return self.count_orders(orders, variation_ids, created_after)
+
+    def invalidate_capacity(self) -> None:
+        with self._pizza_counts_lock:
+            self._pizza_counts_cache = None
+
+    def count_orders(
+        self,
+        orders: list[dict],
+        variation_ids: set[str],
+        created_after: datetime,
+        *,
+        for_move: bool = False,
+    ) -> dict[str, int]:
         hosted_payment_statuses = self._hosted_payment_statuses(
             orders=orders,
             created_after=created_after,
@@ -1073,8 +1087,14 @@ class SquareCommerce:
                 )
             ):
                 # Hosted Checkout can leave an OPEN order and Payment ID after
-                # a decline. Only a completed payment reserves capacity.
-                continue
+                # a decline. For rescheduling, also protect in-flight tenders
+                # that might still settle. Storefront availability is unchanged.
+                if not for_move or all(
+                    hosted_payment_statuses.get(self._payment_id(tender))
+                    in {"FAILED", "CANCELED"}
+                    for tender in order.get("tenders", [])
+                ):
+                    continue
             pickup_at = None
             for fulfillment in order.get("fulfillments", []):
                 if fulfillment.get("type") == "PICKUP":
@@ -1096,8 +1116,14 @@ class SquareCommerce:
             for line in order.get("line_items", []):
                 if line.get("catalog_object_id") in variation_ids:
                     try:
-                        pizzas += int(Decimal(str(line.get("quantity", "0"))))
+                        quantity = Decimal(str(line.get("quantity", "0")))
+                        if for_move and (not quantity.is_finite() or quantity <= 0
+                                         or quantity != int(quantity)):
+                            raise SquareAPIError("Could not confirm slot capacity.")
+                        pizzas += int(quantity)
                     except (ValueError, ArithmeticError):
+                        if for_move:
+                            raise SquareAPIError("Could not confirm slot capacity.")
                         continue
             counts[slot] = counts.get(slot, 0) + pizzas
         return counts
@@ -1318,6 +1344,7 @@ class SquareCommerce:
         customer: dict,
         notes: str,
         redirect_url: str,
+        payment_note: str | None = None,
     ) -> dict:
         reference = f"{CHECKOUT_REFERENCE_PREFIX}{attempt_id.replace('-', '')}"[:40]
         request_body = {
@@ -1343,6 +1370,8 @@ class SquareCommerce:
             },
         }
 
+        if payment_note:
+            request_body["payment_note"] = payment_note
         payload = self.client.create_payment_link(request_body)
         payment_link = payload.get("payment_link", {})
         if not payment_link.get("id") or not payment_link.get("order_id"):
