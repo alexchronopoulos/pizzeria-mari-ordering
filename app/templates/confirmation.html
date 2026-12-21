@@ -16,11 +16,6 @@
     <p>This prototype reserved the slot locally, but it did not charge a card, create a Square order, or send an email.</p>
   {% else %}
     <p>Your payment and scheduled pickup order are confirmed in Square.</p>
-    {% if manage_key %}
-      <a class="button button-primary" href="{{ url_for('adjustments.manage', key=manage_key) }}">Manage order</a>
-      <p>Use My orders in this browser to make changes more than 45 minutes before pickup.</p>
-    {% endif %}
-    {% if config.ORDER_CHANGES_ENABLED %}{% include "_order_contact.html" %}{% endif %}
     {% if payment_mode|default('hosted') == 'gift_card' %}
       <p>Square does not automatically email receipts for gift-card checkout. You can open your Square receipt below.</p>
     {% endif %}

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import threading
 import time
@@ -51,17 +50,6 @@ WEEKDAYS_BY_NAME = {
     "sunday": 6,
     "sun": 6,
 }
-
-
-def removed_lines(fulfillment: dict) -> set[str]:
-    """The original paid lines stay immutable. Only honor our private marker."""
-    raw = (fulfillment.get("metadata") or {}).get("pm_removed_v1")
-    if raw is None:
-        return set()
-    uids = json.loads(raw)
-    if not isinstance(uids, list) or not all(isinstance(uid, str) and uid for uid in uids):
-        raise ValueError("Invalid pickup adjustment")
-    return set(uids)
 
 
 class SquareAPIError(RuntimeError):
@@ -1012,6 +1000,15 @@ class SquareCommerce:
         if not variation_ids:
             return {}
         cache_ids = frozenset(variation_ids)
+        checked_at = time.monotonic()
+        if (
+            self._pizza_counts_cache is not None
+            and cache_ids == self._pizza_counts_cache_ids
+            and checked_at - self._pizza_counts_cached_at
+            < self.availability_cache_seconds
+        ):
+            return dict(self._pizza_counts_cache)
+
         with self._pizza_counts_lock:
             checked_at = time.monotonic()
             if (
@@ -1030,15 +1027,13 @@ class SquareCommerce:
             self._pizza_counts_cached_at = time.monotonic()
             return dict(counts)
 
-    def invalidate_capacity(self) -> None:
-        with self._pizza_counts_lock:
-            self._pizza_counts_cache = None
-
     def _fetch_pizza_counts(
-        self, *, variation_ids: set[str], now: datetime, strict: bool = False
+        self, *, variation_ids: set[str], now: datetime
     ) -> dict[str, int]:
-        # A buyer can move a week-ahead pickup into the following week.
-        created_after = now - timedelta(days=15)
+        # Pickup is offered seven days ahead. Ten days covers every order that
+        # can still affect a displayed slot without scanning a month of the
+        # merchant's unrelated in-person payments.
+        created_after = now - timedelta(days=10)
         orders = self.client.search_orders(
             location_id=self.location_id,
             created_after=created_after,
@@ -1078,16 +1073,12 @@ class SquareCommerce:
                 )
             ):
                 # Hosted Checkout can leave an OPEN order and Payment ID after
-                # a decline. For moves, conservatively count unresolved tenders.
-                if not strict or all(
-                    hosted_payment_statuses.get(self._payment_id(tender)) in {"FAILED", "CANCELED"}
-                    for tender in order.get("tenders", [])
-                ):
-                    continue
+                # a decline. Only a completed payment reserves capacity.
+                continue
             pickup_at = None
             for fulfillment in order.get("fulfillments", []):
                 if fulfillment.get("type") == "PICKUP":
-                    if fulfillment.get("state") in {"COMPLETED", "CANCELED", "FAILED"}:
+                    if fulfillment.get("state") == "COMPLETED":
                         # A paid gift-card order remains in Square's COMPLETED
                         # order state throughout its lifecycle; the fulfillment
                         # state is what releases its slot after pickup.
@@ -1102,15 +1093,7 @@ class SquareCommerce:
                 second=0, microsecond=0
             ).isoformat()
             pizzas = 0
-            removed = set()
-            if reference_id.startswith(CHECKOUT_REFERENCE_PREFIX):
-                try:
-                    removed = removed_lines(fulfillment)
-                except (TypeError, ValueError):
-                    pass  # An unreadable marker must never free capacity.
             for line in order.get("line_items", []):
-                if line.get("uid") in removed:
-                    continue
                 if line.get("catalog_object_id") in variation_ids:
                     try:
                         pizzas += int(Decimal(str(line.get("quantity", "0"))))
