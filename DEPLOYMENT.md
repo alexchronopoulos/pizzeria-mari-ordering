@@ -1,14 +1,5 @@
 # DigitalOcean production deployment
 
-## Optional same-day time change pilot
-
-`PICKUP_TIME_CHANGES_ENABLED` defaults to `false`. No dashboard update or extra mail service is required. Use one instance with one threaded worker and a stable secret. Treat the entire link as private: anyone with the receipt or access to the Square payment note can use it. Don't log request bodies, forward links or publish screenshots of them.
-
-1. Enable `PICKUP_TIME_CHANGES_ENABLED=true` in a test deployment with Square Orders read/write, Payments read, and a public HTTPS origin. Check a new hosted payment scheduled well over 45 minutes ahead. This is not part of the separate gift-card flow.
-2. Use your own order for a controlled email pilot. The Square **payment note** must preserve the full URL, including the # and everything after it. The existing first-item pickup note is separate. Verify actual email delivery, formatting, tapping and copy/paste on another device; automated tests simulate Square, not its email renderer. If the link is stripped or unreadable, disable the switch.
-3. Review a different available time on the same date. Check that nothing changes until confirmation. After confirmation, check Square's scheduled pickup, both slots on the site and the dashboard after sync. Check that reopening the link cannot move the changed pickup. No replacement email is sent; original receipt text and printed notes are unchanged.
-4. Setting the switch to false disables both issuance and use. The ordering pause also blocks changes. For `pickup_time_not_confirmed`, inspect the live Square pickup before retrying: a timed-out write may have succeeded. A live availability check cannot reserve capacity against simultaneous external writes or customers still paying at Square.
-
 ## 1. Create the app
 
 Connect the Git repository and deploy the `master` branch as one App Platform web service. Use:
@@ -77,7 +68,7 @@ Check health:
 curl --fail --show-error https://order.pizzeriamari.com/health
 ```
 
-It should report version `0.19.2` and `ordering_enabled: false`. The home page should show the Square fallback link.
+It should report version `0.19.1` and `ordering_enabled: false`. The home page should show the Square fallback link.
 
 Then run the Sandbox test matrix and these controlled Production transactions at the unadvertised URL:
 
