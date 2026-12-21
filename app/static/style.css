@@ -73,6 +73,20 @@ a { color: inherit; }
 .wordmark img { display: block; width: 100%; height: auto; }
 .header-meta { display: flex; align-items: center; gap: 22px; font-size: .9rem; }
 .header-meta > span { font: 500 1.08rem/1 var(--font-display); }
+.manage form, .order-help { margin: 22px 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.manage h2 { margin: 0 0 12px; font: 500 1.55rem/1.1 var(--font-display); }
+.manage select { width: 100%; font: inherit; padding: 10px; background: white; border: 2px solid var(--ink); }
+.manage-line { display: flex; gap: 12px; align-items: center; padding: 12px 0; text-align: left; }
+.manage-line span { flex: 1; }
+.manage-line small { display: block; }
+.manage-line input { width: 22px; height: 22px; accent-color: var(--red); }
+.manage button { margin-top: 12px; }
+.order-help { overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .site-header .header-meta { gap: 5px; }
+  .site-header .header-meta a { padding: 8px 5px; white-space: nowrap; }
+  .site-header:has(.header-meta a + a) .wordmark img { width: min(36vw, 160px); }
+}
 .header-meta a { padding: 8px 12px; color: var(--ink); background: var(--yellow); border: 2px solid var(--ink); text-decoration: none; font-weight: 700; }
 
 .site-footer {
@@ -181,6 +195,9 @@ a { color: inherit; }
   text-transform: uppercase;
 }
 .menu-card-copy em.menu-stock { margin-top: 9px; color: var(--paper); }
+.menu-stock.stock-normal { background: var(--blue); }
+.menu-card-copy em.item-until, #item-until { color: var(--blue); margin-top: 6px; font-weight: 800; }
+#item-until { margin: -8px 22px 20px; }
 .menu-card-copy em.item-day-availability {
   max-width: 100%;
   width: fit-content;

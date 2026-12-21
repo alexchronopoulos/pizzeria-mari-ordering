@@ -21,6 +21,10 @@ class StaleWhileRevalidateMenuProvider:
     def cached_snapshot(self):
         return self._provider.cached_snapshot()
 
+    def fresh_snapshot(self):
+        """Order moves must recheck pickup rules without stale-while-revalidate."""
+        return self._provider.fresh_snapshot()
+
     def snapshot(self):
         cached = self._provider.cached_snapshot()
         if cached is None:

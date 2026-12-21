@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Manage order | Pizzeria Mari{% endblock %}
+{% macro fields() %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="version" value="{{ pickup.version }}">
+{% endmacro %}
+{% macro item(line) %}
+  <span>{{ line.name }}{% if line.variation_name and line.variation_name != 'Regular' %} · {{ line.variation_name }}{% endif %}
+  {% for modifier in line.modifiers %}<small>{{ modifier.name }}</small>{% endfor %}</span>
+  <strong>{{ money(line.total_money.amount) }}</strong>
+{% endmacro %}
+{% block body %}
+<main class="confirmation-shell manage">
+  {% if pickup or code %}<span class="eyebrow">Order #{{ pickup.code if pickup else code }}</span>{% endif %}
+  {% if error %}
+    <h1>Unable to confirm changes</h1>
+    <p role="alert">{{ error }}</p>
+  {% elif listing %}
+    <h1>My orders</h1>
+    <p>Recent purchases in this browser. Online changes close 45 minutes before pickup.</p>
+    {% for key, grant in managed_orders.items()|reverse %}
+      <p><a class="button button-primary" href="{{ url_for('adjustments.manage', key=key) }}">Manage order #{{ grant[0][-8:]|upper }}</a></p>
+    {% else %}<p>No recent orders found in this browser.</p>{% endfor %}
+  {% elif review or success %}
+    {% if success %}
+      <div class="confirmation-mark">✓</div>
+      <h1>{{ 'Order canceled' if change.action == 'cancel' else 'Order updated' }}</h1>
+    {% else %}
+      <h1>Review changes</h1>
+      <p>Nothing has changed yet.</p>
+    {% endif %}
+    {% if change.action == 'move' %}
+      <p>Original pickup: {{ pickup.at.strftime('%a, %b %-d at %-I:%M %p') }}</p>
+      <p>New pickup: <strong>{{ when.strftime('%A, %B %-d at %-I:%M %p') }}</strong></p>
+      <p>{% if success %}Keep this time for your records. {% endif %}The original receipt won’t change.</p>
+    {% else %}
+      <p>{{ 'Cancel the entire order' if change.action == 'cancel' and not success else 'Items removed' if success else 'Remove these items' }} · {{ pickup.at.strftime('%a, %b %-d at %-I:%M %p') }}</p>
+      {% for uid in change.uids %}<div class="manage-line">{{ item(pickup.lines[uid]) }}</div>{% endfor %}
+      <p><strong>{{ money(change.cents) }} refund to the original card</strong></p>
+      {% if change.action == 'remove' %}
+        <p>Includes applicable tax and discounts. Your tip stays the same.</p>
+        <h2>Keeping for pickup</h2>
+        {% for uid, line in pickup.lines.items() if uid not in change.uids %}<div class="manage-line">{{ item(line) }}</div>{% endfor %}
+      {% else %}<p>Includes any tip. No items will be prepared.</p>{% endif %}
+      {% if success %}
+        {% if refund_status == 'PENDING' %}<p>Square received your refund request. It’s still pending. Please contact us if it doesn’t arrive.</p>
+        {% else %}<p>Square confirmed the refund. Your bank may take time to post it.</p>{% endif %}
+      {% endif %}
+    {% endif %}
+    {% if review %}
+      <form method="post">
+        {{ fields() }}
+        <input type="hidden" name="review" value="{{ review }}">
+        <button class="button {{ 'button-primary' if change.action == 'move' else 'button-limit' }}">Confirm {{ {'cancel':'cancellation and refund', 'remove':'removal and refund', 'move':'new pickup'}[change.action] }}</button>
+      </form>
+      <a href="{{ request.path }}">Go back without changes</a>
+    {% endif %}
+  {% else %}
+    <h1>Manage order</h1>
+    <p>Pickup: <strong>{{ pickup.at.strftime('%A, %B %-d at %-I:%M %p') }}</strong></p>
+    <p>Changes close 45 minutes before pickup. All times are local to Troy.</p>
+    <form method="post">
+      {{ fields() }}
+      <h2>Change pickup</h2>
+      {% if choices %}
+        <select name="target" aria-label="New pickup date and time" required>
+          <option value="">Choose a pickup time</option>
+          {% for iso, label in choices.items() %}<option value="{{ iso }}">{{ label }}</option>{% endfor %}
+        </select>
+        <button class="button button-primary" name="action" value="move">Review new pickup</button>
+      {% else %}<p>No other eligible times for these items.</p>{% endif %}
+    </form>
+    <form method="post">
+      {{ fields() }}
+      <h2>{{ 'Remove items' if pickup.lines|length > 1 else 'Your item' }}</h2>
+      {% if pickup.lines|length > 1 %}<p>Select only the items you want to remove.</p>{% endif %}
+      {% for uid, line in pickup.lines.items() %}
+        <label class="manage-line">
+          {% if pickup.lines|length > 1 %}<input type="checkbox" name="remove" value="{{ uid }}">{% endif %}
+          {{ item(line) }}
+        </label>
+      {% endfor %}
+      {% if pickup.lines|length > 1 %}<button class="button button-dark" name="action" value="remove">Review removal</button>{% endif %}
+    </form>
+    <form method="post">
+      {{ fields() }}
+      <h2>Cancel order</h2>
+      <p>Refund the remaining {{ money(pickup.balance) }} to your original card.</p>
+      <button class="button button-limit" name="action" value="cancel">Review cancellation</button>
+    </form>
+  {% endif %}
+  {% include "_order_contact.html" %}
+  <a href="{{ url_for('storefront.index') }}">Return to menu</a>
+</main>
+{% endblock %}

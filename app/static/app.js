@@ -33,6 +33,8 @@
     return (javascriptWeekday + 6) % 7;
   };
 
+  const pastDeadline = (item) => item?.to_date && (!data.selectedDate || data.selectedDate > item.to_date);
+
   const dayAvailability = (item) => {
     if (!Array.isArray(item?.days_available) || item.days_available.length === 0) {
       return null;
@@ -73,7 +75,9 @@
       const item = data.menu?.[card.dataset.itemId];
       const dayRule = dayAvailability(item);
       const specialRule = specialServiceAvailability(item);
-      const availability = specialRule && !specialRule.allowed
+      const availability = pastDeadline(item)
+        ? { allowed: false, message: 'Unavailable for this pickup date' }
+        : specialRule && !specialRule.allowed
         ? { allowed: false, message: 'Special menu only for this pickup date' }
         : (dayRule && !dayRule.allowed
           ? { allowed: false, message: `Pickup ${dayRule.label} only` }
@@ -260,7 +264,15 @@
       button.classList.add('button-limit');
     }
 
-    if (specialAvailability && !specialAvailability.allowed) {
+    if (pastDeadline(activeItem)) {
+      itemAvailabilityMessage.textContent = 'Choose an earlier pickup date to order this item.';
+      itemAvailabilityMessage.hidden = false;
+      label.textContent = 'Unavailable for this pickup date';
+      price.hidden = true;
+      button.disabled = true;
+      quantityUp.disabled = true;
+      button.classList.add('button-limit');
+    } else if (specialAvailability && !specialAvailability.allowed) {
       itemAvailabilityMessage.textContent = `Only items from ${specialAvailability.label} are available for pickup on ${selectedDateLabel()}. Change your pickup day to add ${activeItem.name} to your order.`;
       itemAvailabilityMessage.hidden = false;
       label.textContent = 'Special menu only for this pickup date';
@@ -315,10 +327,13 @@
       document.querySelector('#item-name').textContent = activeItem.name;
       document.querySelector('#item-description').textContent = activeItem.description;
       const itemStock = document.querySelector('#item-stock');
-      itemStock.textContent = activeItem.low_stock
-        ? `Low stock · ${activeItem.stock_count} left`
-        : '';
-      itemStock.hidden = !activeItem.low_stock;
+      itemStock.hidden = activeItem.stock_count == null;
+      itemStock.classList.toggle('stock-normal', !activeItem.low_stock);
+      itemStock.textContent = itemStock.hidden ? '' :
+        `${activeItem.low_stock ? 'Low stock · ' : ''}${activeItem.stock_count} left`;
+      const until = document.querySelector('#item-until');
+      until.textContent = activeItem.until_label || '';
+      until.hidden = !until.textContent;
       const itemArt = document.querySelector('#item-art');
       itemArt.className = activeItem.image_url
         ? 'pizza-art item-photo'

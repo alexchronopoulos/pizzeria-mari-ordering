@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlparse
@@ -50,6 +51,17 @@ WEEKDAYS_BY_NAME = {
     "sunday": 6,
     "sun": 6,
 }
+
+
+def removed_lines(fulfillment: dict) -> set[str]:
+    """The original paid lines stay immutable. Only honor our private marker."""
+    raw = (fulfillment.get("metadata") or {}).get("pm_removed_v1")
+    if raw is None:
+        return set()
+    uids = json.loads(raw)
+    if not isinstance(uids, list) or not all(isinstance(uid, str) and uid for uid in uids):
+        raise ValueError("Invalid pickup adjustment")
+    return set(uids)
 
 
 class SquareAPIError(RuntimeError):
@@ -420,6 +432,28 @@ def _normalized_attribute_name(value: object) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
 
+def _to_date(item: dict, definition_ids: set[str]) -> tuple[date | None, bool]:
+    """Read the Item text attribute. Block only the affected item on bad data."""
+    for key, value in (item.get("custom_attribute_values") or {}).items():
+        if not isinstance(value, dict):
+            continue
+        if value.get("custom_attribute_definition_id") not in definition_ids and not any(
+            _normalized_attribute_name(name) == "todate"
+            for name in (key, value.get("name"), value.get("key"))
+        ):
+            continue
+        raw = str(value.get("string_value") or "").strip()
+        if not raw and value.get("string_value") is not None:
+            continue
+        for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
+            try:
+                return datetime.strptime(raw, fmt).date(), False
+            except ValueError:
+                continue
+        return None, True
+    return None, False
+
+
 def _weekday_number(value: object) -> int | None:
     return WEEKDAYS_BY_NAME.get(str(value or "").strip().casefold())
 
@@ -687,6 +721,15 @@ class SquareCatalogProvider:
     ) -> MenuSnapshot:
         inventory_counts = inventory_counts or {}
         day_attribute_definitions = _day_attribute_definitions(objects)
+        to_date_ids = {
+            obj["id"] for obj in objects
+            if obj.get("type") == "CUSTOM_ATTRIBUTE_DEFINITION"
+            and obj.get("id") and not obj.get("is_deleted")
+            and any(
+                _normalized_attribute_name(obj.get("custom_attribute_definition_data", {}).get(key)) == "todate"
+                for key in ("key", "name")
+            )
+        }
         categories = {
             obj["id"]: obj
             for obj in objects
@@ -759,6 +802,7 @@ class SquareCatalogProvider:
                 if not variation.get("is_deleted", False)
                 and _present_at_location(variation, self.location_id)
             ]
+            to_date, invalid_to_date = _to_date(item_object, to_date_ids)
             for variation in variations:
                 variation_data = variation.get("item_variation_data", {})
                 price_cents = _price_cents(variation_data, self.location_id)
@@ -792,13 +836,16 @@ class SquareCatalogProvider:
                         additions=additions,
                         modifier_groups=modifier_groups,
                         available=(
-                            not _sold_out(variation_data, self.location_id)
+                            not invalid_to_date
+                            and not _sold_out(variation_data, self.location_id)
                             and (stock_count is None or stock_count > 0)
                         ),
                         image_url=image_url,
                         catalog_object_id=variation["id"],
                         catalog_version=variation.get("version"),
                         stock_count=stock_count,
+                        to_date=to_date,
+                        invalid_to_date=invalid_to_date,
                         low_stock=(
                             stock_count is not None
                             and 0 < stock_count < LOW_STOCK_THRESHOLD
@@ -965,15 +1012,6 @@ class SquareCommerce:
         if not variation_ids:
             return {}
         cache_ids = frozenset(variation_ids)
-        checked_at = time.monotonic()
-        if (
-            self._pizza_counts_cache is not None
-            and cache_ids == self._pizza_counts_cache_ids
-            and checked_at - self._pizza_counts_cached_at
-            < self.availability_cache_seconds
-        ):
-            return dict(self._pizza_counts_cache)
-
         with self._pizza_counts_lock:
             checked_at = time.monotonic()
             if (
@@ -992,13 +1030,15 @@ class SquareCommerce:
             self._pizza_counts_cached_at = time.monotonic()
             return dict(counts)
 
+    def invalidate_capacity(self) -> None:
+        with self._pizza_counts_lock:
+            self._pizza_counts_cache = None
+
     def _fetch_pizza_counts(
-        self, *, variation_ids: set[str], now: datetime
+        self, *, variation_ids: set[str], now: datetime, strict: bool = False
     ) -> dict[str, int]:
-        # Pickup is offered seven days ahead. Ten days covers every order that
-        # can still affect a displayed slot without scanning a month of the
-        # merchant's unrelated in-person payments.
-        created_after = now - timedelta(days=10)
+        # A buyer can move a week-ahead pickup into the following week.
+        created_after = now - timedelta(days=15)
         orders = self.client.search_orders(
             location_id=self.location_id,
             created_after=created_after,
@@ -1038,12 +1078,16 @@ class SquareCommerce:
                 )
             ):
                 # Hosted Checkout can leave an OPEN order and Payment ID after
-                # a decline. Only a completed payment reserves capacity.
-                continue
+                # a decline. For moves, conservatively count unresolved tenders.
+                if not strict or all(
+                    hosted_payment_statuses.get(self._payment_id(tender)) in {"FAILED", "CANCELED"}
+                    for tender in order.get("tenders", [])
+                ):
+                    continue
             pickup_at = None
             for fulfillment in order.get("fulfillments", []):
                 if fulfillment.get("type") == "PICKUP":
-                    if fulfillment.get("state") == "COMPLETED":
+                    if fulfillment.get("state") in {"COMPLETED", "CANCELED", "FAILED"}:
                         # A paid gift-card order remains in Square's COMPLETED
                         # order state throughout its lifecycle; the fulfillment
                         # state is what releases its slot after pickup.
@@ -1058,7 +1102,15 @@ class SquareCommerce:
                 second=0, microsecond=0
             ).isoformat()
             pizzas = 0
+            removed = set()
+            if reference_id.startswith(CHECKOUT_REFERENCE_PREFIX):
+                try:
+                    removed = removed_lines(fulfillment)
+                except (TypeError, ValueError):
+                    pass  # An unreadable marker must never free capacity.
             for line in order.get("line_items", []):
+                if line.get("uid") in removed:
+                    continue
                 if line.get("catalog_object_id") in variation_ids:
                     try:
                         pizzas += int(Decimal(str(line.get("quantity", "0"))))

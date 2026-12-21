@@ -838,6 +838,7 @@ def test_square_inventory_displays_one_through_four_as_low_stock(square_app):
     assert "Low stock · 1 left" in html
     assert "Low stock · 4 left" in html
     assert "Low stock · 5 left" not in html
+    assert '>5 left</em>' in html
     assert html.count("Low stock ·") == 2
     drink_button = re.search(
         r'<button\b(?=[^>]*data-item-id="VAR_DRINK")[^>]*>', html
@@ -971,6 +972,51 @@ def test_square_inventory_ignores_untracked_zero_count(square_app):
     )
 
 
+@pytest.mark.parametrize("value", ["2026-08-06", "08/06/26", "8/6/2026"])
+def test_item_to_date_is_inclusive_and_enforced_on_stale_carts(square_app, value):
+    fixture = square_app.square_fixture
+    objects = fixture._catalog_objects()
+    objects.append({
+        "id": "UNTIL", "type": "CUSTOM_ATTRIBUTE_DEFINITION",
+        "custom_attribute_definition_data": {"name": "To_Date", "type": "STRING"},
+    })
+    dessert = next(obj for obj in objects if obj["id"] == "ITEM_DESSERT")
+    dessert["custom_attribute_values"] = {
+        "opaque": {"custom_attribute_definition_id": "UNTIL", "string_value": value}
+    }
+    fixture._catalog_objects = lambda: objects
+    fixture.inventory_counts["VAR_DESSERT"] = 37
+    client = square_app.test_client()
+    page = client.get("/").text
+    assert "Available Until 08/06/26" in page and ">37 left</em>" in page
+    assert sum(req.url.path == "/v2/catalog/list" for req in fixture.requests) == 1
+    with client.session_transaction() as s:
+        headers = {"X-CSRF-Token": s["csrf_token"]}
+    payload = {"item_id": "VAR_DESSERT", "quantity": 1}
+    assert client.post("/api/cart", json=payload, headers=headers).status_code == 201
+    later = "2026-08-07T16:00:00-04:00"
+    assert client.post("/api/selected-slot", json={"service_at": later}, headers=headers).status_code == 409
+    with client.session_transaction() as s:
+        s["service_at"] = later
+    assert client.post("/api/cart", json=payload, headers=headers).status_code == 409
+    assert client.get("/checkout").status_code == 409
+    assert client.post("/checkout", headers=headers).status_code == 409
+    assert fixture.created_order is None
+    with client.session_transaction() as s:
+        s["service_at"] = "2026-08-06T16:00:00-04:00"
+    square_app.config["TEST_NOW"] = datetime(2026, 8, 7, tzinfo=ZoneInfo("America/New_York"))
+    assert client.post("/api/cart", json=payload, headers=headers).status_code == 409
+
+
+def test_invalid_to_date_blocks_one_item_only(square_app):
+    objects = catalog_objects()
+    dessert = next(obj for obj in objects if obj["id"] == "ITEM_DESSERT")
+    dessert["custom_attribute_values"] = {"To_Date": {"string_value": "02/30/26"}}
+    menu = square_app.extensions["menu_provider"]._build(objects)
+    assert not menu.items_by_id["VAR_DESSERT"].available
+    assert menu.items_by_id["VAR_PLAIN"].available
+
+
 def test_square_menu_parses_multi_select_days_available_without_extra_read(
     square_app,
 ):
@@ -1064,7 +1110,7 @@ def test_page_picker_and_cart_edits_reuse_square_reads(square_app):
 
 def test_production_warmup_keeps_inventory_off_initial_page_load(square_app):
     square_app.square_fixture.inventory_counts["VAR_SIDE"] = 4
-    prepare_app_for_serving(square_app, version="0.18.44")
+    prepare_app_for_serving(square_app, version="0.19.0")
 
     def request_count(path: str) -> int:
         return sum(
@@ -1324,7 +1370,7 @@ def test_square_checkout_redirects_to_hosted_payment_and_confirms_return(square_
     assert handoff.status_code == 200
     assert b"Opening Square" in handoff.data
     assert b'id="square-checkout-link" href="https://sandbox.square.link/u/test-checkout"' in handoff.data
-    assert b"/static/square-redirect.js?v=0.18.44" in handoff.data
+    assert b"/static/square-redirect.js?v=0.19.0" in handoff.data
     assert "form-action 'self'" in handoff.headers["Content-Security-Policy"]
     handoff_javascript = client.get("/static/square-redirect.js").get_data(as_text=True)
     assert "window.location.replace(link.href)" in handoff_javascript

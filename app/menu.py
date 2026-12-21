@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Protocol
 
 
@@ -118,6 +119,14 @@ class MenuItem:
     stock_count: int | None = None
     low_stock: bool = False
     days_available: tuple[int, ...] = field(default_factory=tuple)
+    to_date: date | None = None
+    invalid_to_date: bool = False
+
+    @property
+    def until_label(self) -> str:
+        if self.invalid_to_date:
+            return "Pickup dates unavailable"
+        return self.to_date.strftime("Available Until %m/%d/%y") if self.to_date else ""
 
     def public_dict(self) -> dict:
         return {
@@ -134,6 +143,8 @@ class MenuItem:
             "available": self.available,
             "stock_count": self.stock_count,
             "low_stock": self.low_stock,
+            "to_date": self.to_date.isoformat() if self.to_date else None,
+            "until_label": self.until_label,
             "days_available": list(self.days_available),
             "days_available_label": format_available_days(self.days_available),
             "art": self.art,
