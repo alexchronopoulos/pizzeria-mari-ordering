@@ -14,6 +14,7 @@ from flask import (
     abort,
     current_app,
     jsonify,
+    make_response,
     redirect,
     render_template,
     request,
@@ -24,7 +25,6 @@ from flask import (
 from .capacity import SlotUnavailableError
 from .cart import CartLimitError, cart_totals, validate_cart
 from .day_availability import (
-    cart_day_availability_error,
     item_day_availability_error,
     service_weekday,
 )
@@ -36,7 +36,6 @@ from .scheduling import (
     pickup_slots_for_date,
 )
 from .special_service import (
-    cart_special_service_error,
     format_special_service_categories,
     item_special_service_error,
     service_date,
@@ -108,6 +107,11 @@ def _item_pickup_availability_error(
     item: MenuItem,
     service_at: object,
 ) -> str | None:
+    day = service_date(service_at)
+    if item.invalid_to_date:
+        return f"{item.name} is not available for pickup."
+    if item.to_date and (not day or max(day, _now().date()) > item.to_date):
+        return f"{item.name} is only available for pickup through {item.to_date:%m/%d/%y}."
     special_error = item_special_service_error(
         item,
         service_date(service_at),
@@ -129,21 +133,11 @@ def _cart_pickup_availability_error(
     items_by_id: dict[str, MenuItem],
     service_at: object,
 ) -> str | None:
-    special_error = cart_special_service_error(
-        lines,
-        items_by_id,
-        service_date(service_at),
-        current_app.config["SPECIAL_SERVICE_DATES"],
-        current_app.config["SPECIAL_SERVICE_CATEGORIES"],
-    )
-    if special_error:
-        return special_error
-    weekday = (
-        service_at.weekday()
-        if isinstance(service_at, datetime)
-        else service_weekday(service_at)
-    )
-    return cart_day_availability_error(lines, items_by_id, weekday)
+    for line in lines:
+        item = items_by_id.get(line.get("item_id"))
+        if item and (error := _item_pickup_availability_error(item, service_at)):
+            return error
+    return None
 
 
 def _save_cart(lines: list[dict]) -> None:
@@ -215,10 +209,12 @@ def _slots(
     day: date,
     menu: MenuSnapshot | None = None,
     counts: dict[str, int] | None = None,
+    *,
+    required_pizzas: int | None = None,
 ) -> list[dict]:
     menu = menu or _menu()
-    items_by_id = menu.items_by_id
-    required_pizzas = max(1, cart_totals(_cart(), items_by_id)["pizza_count"])
+    if required_pizzas is None:
+        required_pizzas = max(1, cart_totals(_cart(), menu.items_by_id)["pizza_count"])
     counts = _pizza_counts(menu) if counts is None else counts
     results = []
     for slot in pickup_slots_for_date(
@@ -844,6 +840,9 @@ def api_checkout_quote():
     if not lines:
         return jsonify({"error": "Your cart is empty."}), 400
     menu = _menu(allow_stale=True)
+    error = _cart_pickup_availability_error(lines, menu.items_by_id, session.get("service_at"))
+    if error:
+        return jsonify({"error": error}), 409
     pricing = _pricing(lines, menu.items_by_id)
     if not current_app.config["DEMO_MODE"]:
         return jsonify(_checkout_totals(pricing, 0, "Choose on Square"))
@@ -1452,8 +1451,13 @@ def checkout_complete():
         payment_mode=payment_mode,
         pickup_at=selected.isoformat(),
     )
-    return render_template(
+    from .adjustments import remember_order
+
+    response = make_response()
+    manage_key = remember_order(response, pending, order_data, result.get("payments", []))
+    response.set_data(render_template(
         "confirmation.html",
+        manage_key=manage_key,
         order=order,
         customer_name=customer_name,
         customer_email=customer_email,
@@ -1462,4 +1466,5 @@ def checkout_complete():
         demo_mode=False,
         receipt_url=(payment or {}).get("receipt_url"),
         payment_mode=payment_mode,
-    )
+    ))
+    return response

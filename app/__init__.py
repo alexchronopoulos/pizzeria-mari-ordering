@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import threading
 from collections.abc import Mapping
 from urllib.parse import urlparse
 
@@ -9,6 +10,7 @@ from flask import Flask, g
 from dotenv import load_dotenv
 
 from .capacity import DemoCapacityStore
+from .adjustments import adjustments
 from .gift_card_recovery import install_gift_card_recovery
 from .hosted_checkout_handoff import install_hosted_checkout_handoff
 from .menu import StaticMenuProvider
@@ -27,8 +29,8 @@ from .square import (
 )
 
 
-APP_VERSION = "0.18.44"
-SHARED_ASSET_VERSION = "0.18.44"
+APP_VERSION = "0.19.0"
+SHARED_ASSET_VERSION = "0.19.0"
 
 
 def _csv_setting(
@@ -121,6 +123,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         ORDERING_ENABLED=_boolean_setting(
             environment, "ORDERING_ENABLED", "true"
         ),
+        ORDER_CHANGES_ENABLED=_boolean_setting(
+            environment, "ORDER_CHANGES_ENABLED", "false"
+        ),
         FALLBACK_ORDERING_URL=environment.get(
             "FALLBACK_ORDERING_URL", ""
         ).strip(),
@@ -181,7 +186,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.config[threshold_name] = _positive_integer(
             app.config[threshold_name], threshold_name
         )
-    for boolean_name in ("ORDERING_ENABLED",):
+    for boolean_name in ("ORDERING_ENABLED", "ORDER_CHANGES_ENABLED"):
         if not isinstance(app.config[boolean_name], bool):
             raise RuntimeError(f"{boolean_name} must be either true or false.")
     app.config["PICKUP_SCHEDULE"] = parse_pickup_schedule(
@@ -346,6 +351,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.extensions["square_commerce"] = commerce
 
     app.register_blueprint(storefront)
+    app.register_blueprint(adjustments)
+    app.extensions["order_change_lock"] = threading.Lock()
 
     @app.before_request
     def create_csp_nonce() -> None:

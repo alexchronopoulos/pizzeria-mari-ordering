@@ -1,5 +1,18 @@
 # DigitalOcean production deployment
 
+## Customer order changes
+
+Leave `ORDER_CHANGES_ENABLED=false` until verified. The catalog improvements do not need this flag.
+
+1. Deploy the companion Service Dashboard reader first. Both servers must use the **same Square developer application**, seller, location and environment. Private fulfillment metadata is not shared across app IDs. Check Orders and Payments read/write access. Use separate sandbox and production credentials.
+2. In isolated Sandbox deployments enable `ORDER_CHANGES_ENABLED=true`. Use the documented single-worker, single-instance setup. Place a tipped, taxed, discounted hosted card order with multiple pizzas, modifiers and a note. Return to the site. Verify the button and My orders, then verify a second browser cannot open the URL.
+3. Move to a valid slot on another day. Verify the old and new dashboard days and availability, full slots, restricted days and 45-minute cutoff. A live capacity recheck serializes moves in this worker, but is not a reservation against simultaneous external or in-flight purchases.
+4. Remove one item. Check the exact refund in Square, the remaining ticket and capacity in both services after refresh, and visibility of `pm_removed_v1` in SearchOrders. The original Square sale, receipt and any separate printers still list the original items. Prepare from the updated Service Dashboard. Reconcile tracked inventory manually as needed.
+5. After the partial refund completes, cancel the rest. Verify a single remaining-balance refund including tip, canceled fulfillment, no walk-in ticket and restored slot. Repeat with a full cancellation. Do not enable production if any step differs.
+6. Monitor `order_change_needs_review` and `order_refund_submitted`. Check pending refunds in Square until settled; later failures require manual follow-up. On interrupted writes, inspect the payment, refund IDs, original lines and fulfillment metadata (`pm_intent_v1` holds the proposed cumulative removal list or cancel). Verify before preparing, reimbursing or changing the ticket. Never blindly retry. Resolve directly with the customer and reconcile the kitchen ticket and capacity; leave ambiguous orders locked to online edits.
+
+Switch back to `false` to halt new changes. Keep both readers installed for existing adjusted pickups. No database migration or additional email service is required.
+
 ## 1. Create the app
 
 Connect the Git repository and deploy the `master` branch as one App Platform web service. Use:
@@ -68,7 +81,7 @@ Check health:
 curl --fail --show-error https://order.pizzeriamari.com/health
 ```
 
-It should report version `0.18.44` and `ordering_enabled: false`. The home page should show the Square fallback link.
+It should report version `0.19.0` and `ordering_enabled: false`. The home page should show the Square fallback link.
 
 Then run the Sandbox test matrix and these controlled Production transactions at the unadvertised URL:
 

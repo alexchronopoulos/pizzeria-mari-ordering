@@ -2,7 +2,7 @@
 
 A simple Flask ordering portal that uses Square as its business-data system of record while enforcing Pizzeria Mari's cart and pickup-slot rules.
 
-## Current v0.18.44 capabilities
+## Current v0.19.0 capabilities
 
 - Orders through seven days in advance with configurable 15-minute pickup times.
 - Recurring weekday and one-date pickup schedules with a separate pizza capacity for each time range.
@@ -20,7 +20,8 @@ A simple Flask ordering portal that uses Square as its business-data system of r
 - Square Catalog categories, items, variations, descriptions, prices, images, sold-out state, and modifier lists.
 - Optional `Days_Available` multi-select Item attribute from Square. Restricted items remain visible every day, show a clear pickup-day warning, and cannot be added or checked out for an unconfigured day. Items without the attribute remain unrestricted, and the attribute is loaded in the existing catalog request.
 - Optional special-service dates that keep the complete menu visible but allow only configured Square categories to be added or purchased on those dates. Special categories are loaded in the existing catalog request and consume normal pizza-slot capacity.
-- Square inventory-aware availability. Every menu item with a positive Square inventory count of one through four shows a visible `Low stock · 2 left` badge on its card and item dialog, even if Square omits the catalog tracking flag. An explicitly tracked zero count is unavailable, while five or more has no warning. The remaining quantity is enforced in the cart and rechecked before checkout.
+- Tracked items show remaining quantities on cards and in item details. Counts below five retain the low-stock warning. Zero is sold out; availability-managed items ignore stale counts.
+- Optional Square **Item** custom attribute `To_Date` (Text, readable by the application): use `2026-12-26`, `12/26/2026` or `12/26/26`. Pickup is allowed through that local date, subject to other restrictions. Blank is unrestricted; invalid dates disable that item.
 - Large square menu photography with a pizza-centered focal crop and no image border; the complete item card has a border. Item details show a larger uncropped image above the item name.
 - One compact Additions picker whose visible options come from Square's Whole Pie Additions list. Whole, first-half, and second-half choices resolve to the matching option and price in their respective Square lists.
 - Every other customer-facing modifier list attached to an item is rendered and validated automatically, including Square's inherited/unlimited selection rules.
@@ -184,6 +185,12 @@ SQUARE_CATALOG_CACHE_SECONDS=30
 ```
 
 Pickup availability is intentionally simple. The site reads scheduled orders from Square and counts paid `OPEN` and `COMPLETED` orders. One result supplies every date in the pickup picker, and a five-second in-process cache collapses duplicate reads made by closely spaced page and picker requests. Cart edits use the remaining capacity from the page the customer just reviewed. Unpaid hosted-checkout drafts and unfinished app-created gift-card orders are ignored, so an abandoned checkout cannot block a pickup time. There is no database, webhook, background cleanup, expiration job, or checkout-capacity recheck.
+
+## Customer order changes
+
+`ORDER_CHANGES_ENABLED=false` by default. Read the [rollout and incident checklist](DEPLOYMENT.md#customer-order-changes) before enabling. Only new, verified single-card hosted orders can be changed from the checkout browser. No receipt, order number or public URL alone authorizes a change. Reviews expire in ten minutes. Both current and new pickup must be more than 45 minutes away.
+
+Square retains the original purchase. Item removal refunds the original Square line totals (including taxes, discounts and modifiers) without reducing the tip. Canceling refunds the remaining balance including tip and cancels the pickup fulfillment. No automatic inventory restock or reissued receipt. Gift cards, split tenders, externally refunded orders, prepared orders and unreconciled changes need staff assistance.
 
 ## Testing gift-card payments
 

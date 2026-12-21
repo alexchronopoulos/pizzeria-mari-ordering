@@ -43,10 +43,13 @@
                   <strong>{{ item.name }}</strong>
                   <span>{{ item.description }}</span>
                   <span class="price">${{ '%.2f'|format(item.price_cents / 100) }}</span>
-                  {% if item.low_stock %}
-                    <em class="menu-stock">Low stock · {{ item.stock_count }} left</em>
-                  {% elif not item.available %}
+                  {% if item.until_label %}<em class="item-until">{{ item.until_label }}</em>{% endif %}
+                  {% if not item.available and not item.invalid_to_date %}
                     <em>Out of stock</em>
+                  {% elif item.available and item.low_stock %}
+                    <em class="menu-stock">Low stock · {{ item.stock_count }} left</em>
+                  {% elif item.available and item.stock_count is not none %}
+                    <em class="menu-stock stock-normal">{{ item.stock_count }} left</em>
                   {% endif %}
                 </span>
               </button>
@@ -90,6 +93,7 @@
     <h2 id="item-name"></h2>
   </div>
   <p class="modal-lede" id="item-description"></p>
+  <p class="item-until" id="item-until" hidden></p>
   <p class="item-availability-message" id="item-availability-message" role="alert" hidden></p>
   <p class="menu-stock item-stock" id="item-stock" hidden></p>
   <div class="item-modal-row">
