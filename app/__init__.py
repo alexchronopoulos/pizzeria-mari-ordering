@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import threading
 from collections.abc import Mapping
 from urllib.parse import urlparse
 
@@ -14,6 +15,7 @@ from .hosted_checkout_handoff import install_hosted_checkout_handoff
 from .menu import StaticMenuProvider
 from .operations import configure_structured_logging
 from .routes import storefront
+from .pickup_time import pickup_time
 from .scheduling import parse_pickup_schedule
 from .special_service import (
     parse_special_service_categories,
@@ -27,8 +29,8 @@ from .square import (
 )
 
 
-APP_VERSION = "0.19.1"
-SHARED_ASSET_VERSION = "0.19.1"
+APP_VERSION = "0.19.2"
+SHARED_ASSET_VERSION = "0.19.2"
 
 
 def _csv_setting(
@@ -121,6 +123,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         ORDERING_ENABLED=_boolean_setting(
             environment, "ORDERING_ENABLED", "true"
         ),
+        PICKUP_TIME_CHANGES_ENABLED=_boolean_setting(
+            environment, "PICKUP_TIME_CHANGES_ENABLED", "false"
+        ),
         FALLBACK_ORDERING_URL=environment.get(
             "FALLBACK_ORDERING_URL", ""
         ).strip(),
@@ -181,7 +186,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.config[threshold_name] = _positive_integer(
             app.config[threshold_name], threshold_name
         )
-    for boolean_name in ("ORDERING_ENABLED",):
+    for boolean_name in ("ORDERING_ENABLED", "PICKUP_TIME_CHANGES_ENABLED"):
         if not isinstance(app.config[boolean_name], bool):
             raise RuntimeError(f"{boolean_name} must be either true or false.")
     app.config["PICKUP_SCHEDULE"] = parse_pickup_schedule(
@@ -346,6 +351,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.extensions["square_commerce"] = commerce
 
     app.register_blueprint(storefront)
+    app.register_blueprint(pickup_time)
+    app.extensions["pickup_time_lock"] = threading.Lock()
 
     @app.before_request
     def create_csp_nonce() -> None:
@@ -368,7 +375,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.after_request
     def add_security_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if not app.config["DEMO_MODE"]:
             nonce = g.get("csp_nonce", "")
