@@ -2,7 +2,7 @@
 
 A simple Flask ordering portal that uses Square as its business-data system of record while enforcing Pizzeria Mari's cart and pickup-slot rules.
 
-## Current v0.19.1 capabilities
+## Current v0.19.3 capabilities
 
 - Orders through seven days in advance with configurable 15-minute pickup times.
 - Recurring weekday and one-date pickup schedules with a separate pizza capacity for each time range.
@@ -107,6 +107,24 @@ When `SQUARE_APPLICATION_ID` is set, checkout also offers **Pay with a Gift Card
 Gift-card checkout intentionally does not offer online tipping or Marketing coupons. Payments API orders provide a Square receipt link on the confirmation page, but Square does not automatically email that receipt. Customers who want tips, coupons, digital wallets, or Square's emailed receipt can use the default hosted option.
 
 Do not set `SQUARE_ENVIRONMENT=production` with `DEMO_MODE=false` until the controlled-launch checklist is complete. Production mode charges real cards.
+
+## Menu announcement
+
+Set these runtime environment variables on the DigitalOcean web service and redeploy.
+Enter the values without surrounding quotes in DigitalOcean.
+
+```dotenv
+POPUP_TITLE=Holiday hours
+POPUP_MESSAGE=We close at 4 PM on Christmas Eve. Please check your pickup time before ordering.
+```
+
+Only `POPUP_MESSAGE` is required. Leave it blank or remove it to turn the pop-up
+off. The title defaults to “A quick note”. Both fields are plain text, not HTML.
+
+The announcement appears when the menu loads, never during checkout or payment.
+After dismissal it stays hidden in that tab until the title or message changes
+and the menu loads again. If the browser blocks session storage, the notice
+can reappear on reload. It does not change hours, pickup slots, or ordering rules.
 
 ## Category and menu configuration
 

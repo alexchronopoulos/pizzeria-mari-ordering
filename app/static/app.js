@@ -497,7 +497,8 @@
     button.addEventListener('click', () => document.querySelector(`#${button.dataset.closeDialog}`).close());
   });
 
-  [pickupDialog, itemDialog].forEach((dialog) => {
+  const announcement = document.querySelector('#announcement');
+  [pickupDialog, itemDialog, announcement].forEach((dialog) => {
     dialog?.addEventListener('click', (event) => {
       if (event.target === dialog) dialog.close();
     });
@@ -505,4 +506,25 @@
 
   renderCart(data.cart);
   updateMenuDayAvailability();
+
+  if (announcement?.showModal) {
+    const key = 'pizzeria-mari:dismissed-announcement';
+    const notice = JSON.stringify([
+      document.querySelector('#announcement-title').textContent,
+      document.querySelector('#announcement-message').textContent,
+    ]);
+    try {
+      if (sessionStorage.getItem(key) === notice) return;
+    } catch {
+      // Browsers that block storage can still display and dismiss the notice.
+    }
+    announcement.addEventListener('close', () => {
+      try {
+        sessionStorage.setItem(key, notice);
+      } catch {
+        // Dismissal lasts for this page only when storage is unavailable.
+      }
+    });
+    announcement.showModal();
+  }
 })();

@@ -269,6 +269,10 @@ a { color: inherit; }
 .item-modal-heading { padding: 18px 22px 0; }
 .item-modal-heading h2 { margin: 3px 0 0; font: 500 clamp(2rem, 6vw, 3rem)/1 var(--font-display); }
 .modal-lede { margin: 0; padding: 20px 22px; }
+.announcement { width: min(480px, calc(100% - 28px)); max-height: calc(100dvh - 32px); overflow-wrap: anywhere; }
+.announcement .modal-header { position: static; gap: 16px; background: var(--lavender); }
+.announcement .icon-button { flex-shrink: 0; }
+#announcement-message { margin: 0 0 22px; white-space: pre-line; font-size: 1.125rem; }
 .item-modal .modal-lede { padding: 12px 22px 20px; }
 .item-availability-message {
   margin: -8px 22px 20px;
