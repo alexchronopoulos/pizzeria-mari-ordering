@@ -25,6 +25,33 @@ def csrf(client) -> str:
         return session["csrf_token"]
 
 
+@pytest.mark.parametrize("message", ["", "   "])
+def test_menu_announcement_requires_message(app, message):
+    app.config.update(POPUP_TITLE="Hours", POPUP_MESSAGE=message)
+    assert b'id="announcement"' not in app.test_client().get("/").data
+
+
+def test_menu_announcement_is_plain_text_and_menu_only(app):
+    app.config.update(POPUP_MESSAGE="  Early close\n<script>alert(1)</script>  ")
+    client = app.test_client()
+    page = client.get("/").get_data(as_text=True)
+    assert 'id="announcement-title">A quick note</h2>' in page
+    assert "Early close\n&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert "<script>alert(1)</script>" not in page
+    assert page.count('data-close-dialog="announcement"') == 2
+
+    app.config["POPUP_TITLE"] = "  Hours & <news>  "
+    assert b"Hours &amp; &lt;news&gt;" in client.get("/").data
+    client.post(
+        "/api/cart",
+        json={"item_id": "plain", "quantity": 1},
+        headers={"X-CSRF-Token": csrf(client)},
+    )
+    checkout = client.get("/checkout")
+    assert checkout.status_code == 200
+    assert b"Early close" not in checkout.data
+
+
 def test_menu_has_prominent_pickup_and_allowed_categories(app):
     response = app.test_client().get("/")
     assert response.status_code == 200
@@ -35,7 +62,7 @@ def test_menu_has_prominent_pickup_and_allowed_categories(app):
     assert b"images/pizzeria-mari-logo-cream.png" in response.data
     assert b"<title>Pizzeria Mari Order Online</title>" in response.data
     assert b'rel="icon" type="image/png"' in response.data
-    assert b"/static/images/PM_icon_black.png?v=0.19.1" in response.data
+    assert b"/static/images/PM_icon_black.png?v=0.19.3" in response.data
     assert b"Order ahead" not in response.data
     assert b"Whole pies" not in response.data
     assert b"pizza spots" not in response.data
@@ -59,8 +86,8 @@ def test_menu_has_prominent_pickup_and_allowed_categories(app):
     ]
     assert "height: clamp(240px, 52dvh, 430px)" in detail_rules
     assert "background-size: cover" in detail_rules
-    assert b"/static/style.css?v=0.19.1" in response.data
-    assert b"/static/app.js?v=0.19.1" in response.data
+    assert b"/static/style.css?v=0.19.3" in response.data
+    assert b"/static/app.js?v=0.19.3" in response.data
 
     favicon = app.test_client().get("/static/images/PM_icon_black.png")
     assert favicon.status_code == 200
@@ -83,7 +110,7 @@ def test_health_is_lightweight_and_stays_healthy_when_ordering_is_paused():
     assert health.status_code == 200
     assert health.get_json() == {
         "status": "ok",
-        "version": "0.19.1",
+        "version": "0.19.3",
         "ordering_enabled": False,
     }
     assert health.headers["Cache-Control"] == "no-store"

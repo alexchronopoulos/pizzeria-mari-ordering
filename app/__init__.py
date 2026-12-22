@@ -27,8 +27,8 @@ from .square import (
 )
 
 
-APP_VERSION = "0.19.1"
-SHARED_ASSET_VERSION = "0.19.1"
+APP_VERSION = "0.19.3"
+SHARED_ASSET_VERSION = "0.19.3"
 
 
 def _csv_setting(
@@ -105,6 +105,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             environment.get("PIZZA_SLOT_CAPACITY", "3"), "PIZZA_SLOT_CAPACITY"
         ),
         PICKUP_SCHEDULE=environment.get("PICKUP_SCHEDULE", "").strip(),
+        POPUP_TITLE=environment.get("POPUP_TITLE", ""),
+        POPUP_MESSAGE=environment.get("POPUP_MESSAGE", ""),
         SPECIAL_SERVICE_DATES=_csv_setting(
             environment,
             "SPECIAL_SERVICE_DATES",

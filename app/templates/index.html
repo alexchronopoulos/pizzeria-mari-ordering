@@ -81,6 +81,22 @@
   </div>
 </main>
 
+{% if config.POPUP_MESSAGE|trim %}
+  <dialog class="modal announcement" id="announcement" aria-labelledby="announcement-title" aria-describedby="announcement-message">
+    <div class="modal-header">
+      <div>
+        <span class="eyebrow">Pizzeria Mari</span>
+        <h2 id="announcement-title">{{ config.POPUP_TITLE|trim or "A quick note" }}</h2>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog="announcement" aria-label="Close announcement">×</button>
+    </div>
+    <div class="modal-lede">
+      <p id="announcement-message">{{ config.POPUP_MESSAGE|trim }}</p>
+      <button class="button button-dark button-block" type="button" data-close-dialog="announcement">Continue to menu</button>
+    </div>
+  </dialog>
+{% endif %}
+
 {% include "_pickup_dialog.html" %}
 
 <dialog class="modal item-modal" id="item-dialog">
