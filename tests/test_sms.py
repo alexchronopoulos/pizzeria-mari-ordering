@@ -258,6 +258,87 @@ def test_missing_ready_time_requires_recent_matching_transition_and_paid_order(c
     assert not tw.claims
 
 
+def completed_pickup(**config):
+    app, sq, tw = shop(**config)
+    order = sq.created_order
+    order.update(version=16, state="COMPLETED")
+    pickup, = order["fulfillments"]
+    pickup["state"] = "COMPLETED"
+    assert "picked_up_at" not in pickup["pickup_details"]
+    app.config["TEST_NOW"] = datetime.fromisoformat("2026-12-23T18:37:49Z")
+    sq.payment["created_at"] = "2026-12-23T18:35:40Z"
+    event = dict(state="COMPLETED", event_time="2026-12-23T18:37:47.335Z",
+                 created_at="2026-12-23T18:35:40.407Z", updated_at="2026-12-23T18:37:47.241Z",
+                 fulfillment_update=[dict(fulfillment_uid="pickup", old_state="PREPARED",
+                                          new_state="COMPLETED")])
+    return app, sq, tw, pickup["pickup_details"], event
+
+
+def test_feedback_preview_from_boxed_to_picked_up_only(caplog):
+    app, sq, tw, details, event = completed_pickup(SMS_DRY_RUN=True)
+    caplog.set_level(logging.INFO, logger=app.logger.name)
+    assert fire(app, sq, "order.updated", **event) == 204
+    assert not app.extensions["sms_preview"]
+    for _ in range(2):
+        assert fire(app, sq, "order.fulfillment.updated", **event) == 204
+    assert fire(app, sq) == 204
+    logs = sms_logs(caplog)
+    preview, = [entry for entry in logs if entry["event"] == "sms_preview"]
+    assert preview["kind"] == "feedback" and preview["scheduled"] is True
+    assert preview["pickup_time_source"] == "fulfillment_updated_at"
+    assert [entry["reason"] for entry in logs if entry["event"] == "sms_skipped"] == [
+        "missing_picked_up_at", "duplicate_notification", "fulfillment_state_mismatch"]
+    assert not tw.claims and not tw.messages
+
+
+def test_feedback_scheduled_once_from_handoff_not_order_creation_or_processing():
+    app, sq, tw, details, event = completed_pickup()
+    assert fire(app, sq, "order.fulfillment.updated", **event) == 204
+    assert len(tw.messages) == 1
+    details["picked_up_at"] = event["updated_at"]
+    assert fire(app, sq, "order.updated", **event) == 204
+    message, = tw.messages
+    assert message["SendAt"] == "2026-12-23T19:37:47Z"
+    assert message["ScheduleType"] == "fixed" and "private feedback" in message["Body"]
+
+
+def test_feedback_fallback_requires_exact_recent_handoff():
+    app, sq, tw, details, event = completed_pickup()
+    stale = "2026-12-23T18:25:00Z"
+    for override in ({"updated_at": stale}, {"updated_at": None}, {"updated_at": "bad"},
+                     {"event_time": stale}, {"updated_at": "2026-12-23T18:40:00Z"},
+                     {"state": "OPEN"}, {"version": 15}, {"version": None},
+                     {"fulfillment_update": []}):
+        assert fire(app, sq, "order.fulfillment.updated", **{**event, **override}) == 204
+    for old, uid in (("PROPOSED", "pickup"), ("RESERVED", "pickup"), ("PREPARED", "other")):
+        change = dict(fulfillment_uid=uid, old_state=old, new_state="COMPLETED")
+        assert fire(app, sq, "order.fulfillment.updated", **{**event, "fulfillment_update": [change]}) == 204
+    for key, value in (("picked_up_at", "bad"), ("picked_up_at", "2026-12-23T16:30:00Z"),
+                       ("expired_at", stale), ("canceled_at", stale), ("auto_complete_duration", "PT1H")):
+        details[key] = value
+        assert fire(app, sq, "order.fulfillment.updated", **event) == 204
+        del details[key]
+    assert fire(app, sq, "order.fulfillment.updated", key="wrong", **event) == 403
+    sq.created_order["state"] = "OPEN"
+    assert fire(app, sq, "order.fulfillment.updated", **event) == 204
+    assert not tw.claims and not tw.messages
+
+
+@pytest.mark.parametrize("choices,enabled", [
+    ({}, True), ({"sms_order_updates": "2"}, True), (BOTH, False), ({"sms_feedback": "2"}, True),
+])
+def test_feedback_fallback_still_requires_opt_in_and_verified_payment(choices, enabled):
+    app, sq, tw, details, event = completed_pickup(choices=choices, SMS_ORDER_FEEDBACK=enabled)
+    sq.payment["status"] = "PENDING"
+    assert fire(app, sq, "order.fulfillment.updated", **event) == 204
+    sq.payment.update(status="COMPLETED", refund_ids=["refund"])
+    assert fire(app, sq, "order.fulfillment.updated", **event) == 204
+    del sq.payment["refund_ids"]
+    assert not tw.claims
+    assert fire(app, sq, "order.fulfillment.updated", **event) == 204
+    assert len(tw.messages) == int(enabled and "sms_feedback" in choices)
+
+
 def test_direct_square_ready_and_completed_without_dashboard():
     app, sq, tw = shop()
     order = sq.created_order

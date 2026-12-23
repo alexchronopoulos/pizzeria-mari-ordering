@@ -117,7 +117,7 @@ def _event(event, trace):
         if not -60 <= _age(event["created_at"]) < 3600:
             raise Skip("stale_event")
         payment_id = None
-        if obj.get("state") == "OPEN" and _fresh(event["created_at"]):
+        if _fresh(event["created_at"]):
             updated_at = obj.get("updated_at")
         if kind == "order.fulfillment.updated":
             transitions = {
@@ -132,10 +132,10 @@ def _event(event, trace):
         raise Skip("location_mismatch")
     if not ORDER_ID.fullmatch(obj["order_id"]):
         raise ValueError
-    return payment_id, obj.get("version") if not payment_id else None, transitions, updated_at
+    return payment_id, obj.get("version") if not payment_id else None, transitions, obj.get("state"), updated_at
 
 
-def _plan(trace, payment_id, version, transitions, updated_at):
+def _plan(trace, payment_id, version, transitions, event_state, updated_at):
     order_id = trace["square_order_id"]
     cfg = current_app.config
     commerce = current_app.extensions["square_commerce"]
@@ -159,6 +159,8 @@ def _plan(trace, payment_id, version, transitions, updated_at):
     if transitions is not None and transition not in transitions:
         raise Skip("fulfillment_state_mismatch")
     current_version = type(version) is int and version > 0 and version == order["version"]
+    if event_state != order["state"]:
+        updated_at = None
     send_at = None
     if payment_id:
         if state not in {"PROPOSED", "RESERVED"}:
@@ -185,14 +187,33 @@ def _plan(trace, payment_id, version, transitions, updated_at):
                 or not _fresh(updated_at) or not order["reference_id"].startswith("PMOC-")):
             raise Skip("no_current_pickup_update")
     elif state == "COMPLETED":
-        # Payment alone can close a gift-card order. Require actual pickup.
-        if not details.get("picked_up_at") or details.get("expired_at"):
-            raise Skip("pickup_not_confirmed")
-        minutes = int(cfg["SMS_FEEDBACK_DELAY_MINUTES"])
-        if not 16 <= minutes <= 1440 or not -60 <= _age(details["picked_up_at"]) <= minutes * 60 - 930:
-            raise Skip("outside_feedback_window")
         kind = "feedback"
-        send_at = datetime.fromisoformat(details["picked_up_at"]).astimezone(UTC) + timedelta(minutes=minutes)
+        trace["kind"] = kind
+        if details.get("expired_at") or details.get("canceled_at"):
+            raise Skip("pickup_expired_or_canceled")
+        picked_up_at = details.get("picked_up_at")
+        if picked_up_at is None:
+            # A closed order alone (e.g. a gift card payment) isn't a handoff.
+            # Accept only the signed transition from boxed to picked up.
+            if (not current_version or order["state"] != "COMPLETED"
+                    or not transitions or transitions[transition] != "PREPARED"
+                    or not pickup.get("uid") or details.get("auto_complete_duration")
+                    or not updated_at):
+                raise Skip("missing_picked_up_at")
+            if not _fresh(updated_at):
+                raise Skip("stale_or_invalid_transition")
+            picked_up_at = updated_at
+            trace["pickup_time_source"] = "fulfillment_updated_at"
+        else:
+            trace["pickup_time_source"] = "picked_up_at"
+        minutes = int(cfg["SMS_FEEDBACK_DELAY_MINUTES"])
+        try:
+            age = _age(picked_up_at)
+        except (ValueError, TypeError):
+            raise Skip("invalid_picked_up_at") from None
+        if not 16 <= minutes <= 1440 or not -60 <= age <= minutes * 60 - 930:
+            raise Skip("outside_feedback_window")
+        send_at = datetime.fromisoformat(picked_up_at).astimezone(UTC) + timedelta(minutes=minutes)
     else:
         raise Skip("fulfillment_state_mismatch")
     trace["kind"] = kind

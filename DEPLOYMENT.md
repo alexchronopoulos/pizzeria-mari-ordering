@@ -79,13 +79,13 @@ new limit: up to three order updates plus one separate feedback request.
    Enable SMS_ORDER_FEEDBACK
    only when every tool marks pickup completed at handoff, **not boxing**.
    Adjust the legacy dashboard first or use Square directly. Feedback is scheduled
-   with Twilio 60 minutes after picked_up_at, not at the scheduled pickup time.
+   with Twilio 60 minutes after handoff, not at the scheduled pickup time.
 4. Test a new opted-in checkout. Verify Square retained the signed metadata,
    original recipient and reference, and check sms_preview logs. No Twilio
    requests or reply forwarding in dry run. Reschedule once via the link:
    expect kind=pickup_change with the existing order.updated subscription.
-   Then test PREPARED (ready_at) then
-   COMPLETED (picked_up_at) directly in Square with the dashboard offline.
+   Test PREPARED (ready_at) followed by COMPLETED (picked_up_at). With feedback
+   consent, expect an immediate sms_preview with kind=feedback and scheduled=true.
    Verify that unpaid, refunded, stale and unchecked orders produce no texts.
    A payment alone cannot trigger feedback. Already closed gift-card orders
    may not support later transitions. No prep-start text. Pickup links use
@@ -109,6 +109,15 @@ If ready_at is absent, only a recent signed order.fulfillment.updated transition
 from PROPOSED or RESERVED to PREPARED on the same pickup and order version
 can supply the time (ready_time_source=fulfillment_updated_at). A companion
 order.updated event can still log missing_ready_at. Check both events.
+
+For feedback, pickup_time_source=picked_up_at is preferred. If absent, only a
+fresh signed PREPARED → COMPLETED fulfillment transition matching the completed
+order, version and pickup can supply the handoff time (fulfillment_updated_at).
+Never infer pickup from payment or order closure alone. Expired or canceled
+pickups are excluded; the fallback also excludes configured auto-completion.
+The companion order.updated can log missing_picked_up_at and payment.updated
+can log fulfillment_state_mismatch. Check for a separate feedback preview or
+acceptance on order.fulfillment.updated. No retroactive sends on deployment.
 
 Pickup change texts use the first fresh matching order.updated event where the
 live future pickup differs from the signed original time on an open hosted order.
@@ -148,7 +157,7 @@ Check health:
 curl --fail --show-error https://order.pizzeriamari.com/health
 ```
 
-It should report version `0.19.10` and `ordering_enabled: false`. The home page should show the Square fallback link.
+It should report version `0.19.11` and `ordering_enabled: false`. The home page should show the Square fallback link.
 
 Then run the Sandbox test matrix and these controlled Production transactions at the unadvertised URL:
 
