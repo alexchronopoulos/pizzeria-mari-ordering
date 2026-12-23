@@ -1027,8 +1027,12 @@ class SquareCommerce:
             self._pizza_counts_cached_at = time.monotonic()
             return dict(counts)
 
+    def invalidate_capacity(self) -> None:
+        with self._pizza_counts_lock:
+            self._pizza_counts_cache = None
+
     def _fetch_pizza_counts(
-        self, *, variation_ids: set[str], now: datetime
+        self, *, variation_ids: set[str], now: datetime, for_move: bool = False
     ) -> dict[str, int]:
         # Pickup is offered seven days ahead. Ten days covers every order that
         # can still affect a displayed slot without scanning a month of the
@@ -1060,6 +1064,7 @@ class SquareCommerce:
             if (
                 state == "OPEN"
                 and reference_id.startswith(GIFT_CARD_REFERENCE_PREFIX)
+                and not (for_move and order.get("tenders"))
             ):
                 # App-created gift-card orders become COMPLETED when PayOrder
                 # succeeds. Ignore unfinished orders just as we ignore hosted
@@ -1073,8 +1078,14 @@ class SquareCommerce:
                 )
             ):
                 # Hosted Checkout can leave an OPEN order and Payment ID after
-                # a decline. Only a completed payment reserves capacity.
-                continue
+                # a decline. For rescheduling, also protect in-flight tenders
+                # that might still settle. Storefront availability is unchanged.
+                if not for_move or all(
+                    hosted_payment_statuses.get(self._payment_id(tender))
+                    in {"FAILED", "CANCELED"}
+                    for tender in order.get("tenders", [])
+                ):
+                    continue
             pickup_at = None
             for fulfillment in order.get("fulfillments", []):
                 if fulfillment.get("type") == "PICKUP":
@@ -1096,8 +1107,17 @@ class SquareCommerce:
             for line in order.get("line_items", []):
                 if line.get("catalog_object_id") in variation_ids:
                     try:
-                        pizzas += int(Decimal(str(line.get("quantity", "0"))))
-                    except (ValueError, ArithmeticError):
+                        quantity = Decimal(str(line.get("quantity", "0")))
+                        if for_move and (
+                            not quantity.is_finite()
+                            or quantity <= 0
+                            or quantity != int(quantity)
+                        ):
+                            raise SquareAPIError("Could not confirm slot capacity.")
+                        pizzas += int(quantity)
+                    except (ValueError, ArithmeticError) as exc:
+                        if for_move:
+                            raise SquareAPIError("Could not confirm slot capacity.") from exc
                         continue
             counts[slot] = counts.get(slot, 0) + pizzas
         return counts

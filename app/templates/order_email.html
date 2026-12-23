@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<body style="margin:0;background:#e3dcb5;color:#171717;font:17px/1.5 Arial,sans-serif;padding:16px">
+  <div style="max-width:520px;margin:auto;background:#fffdf5;border:2px solid #171717">
+    <div style="background:#005586;color:#fffdf5;padding:18px 24px;font:bold 26px Georgia,serif">Pizzeria Mari</div>
+    <div style="padding:24px">
+      <p style="margin:0">Order #{{ code }} confirmed</p>
+      <h1 style="margin:12px 0;font: bold 26px/1.25 Georgia,serif">Pickup: {{ date }}</h1>
+      <p>625 River St · Troy, NY<br>All pickup times are local.</p>
+      {% if link %}
+        <a style="display:inline-block;padding:13px 20px;background:#f6e057;border:2px solid #171717;color:#171717;text-decoration:none;font-weight:bold" href="{{ link }}">Change pickup time</a>
+        <p style="font-size:15px">You can move your pickup once to an available time on the same day. Both times must be more than 45 minutes away. Please keep this link private.</p>
+      {% endif %}
+      <hr style="border:0;border-top:1px solid #bbb">
+      {% for item in items %}
+        <div>{{ item.quantity }} × {{ item.name or "Menu item" }}
+          {% for modifier in item.modifiers %}<br><small>+ {{ modifier.name }}</small>{% endfor %}
+        </div>
+      {% endfor %}
+      <p><strong>Order total: {{ total }}</strong></p>
+      <p style="font-size:15px">Need help? Reply to this email, email <a href="mailto:hello@pizzeriamari.com">hello@pizzeriamari.com</a> or message <a href="https://www.instagram.com/pizzeria_mari/">@pizzeria_mari</a>.</p>
+    </div>
+  </div>
+</body>
+</html>

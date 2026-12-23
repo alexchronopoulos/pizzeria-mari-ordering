@@ -68,7 +68,7 @@ Check health:
 curl --fail --show-error https://order.pizzeriamari.com/health
 ```
 
-It should report version `0.19.3` and `ordering_enabled: false`. The home page should show the Square fallback link.
+It should report version `0.19.4` and `ordering_enabled: false`. The home page should show the Square fallback link.
 
 Then run the Sandbox test matrix and these controlled Production transactions at the unadvertised URL:
 
@@ -83,3 +83,72 @@ Verify every order, pickup time, item, modifier, tax, discount, payment, and rec
 Set `ORDERING_ENABLED=true` and redeploy to open ordering. Set it back to `false` to pause new checkouts and show the existing Square Online fallback.
 
 Monitor `/health` every minute during service and alert on deployment failures, restarts, or HTTP errors. Soft-launch to trusted regulars before replacing the public Square Online link.
+
+## 6. Optional pickup confirmations
+
+Leave your current checkout, Square receipts, ordering status, Fastmail MX
+records and stable SECRET_KEY alone. No settings are required to deploy with
+this feature off. Start on a separate Sandbox deployment if possible.
+
+1. In [Resend](https://resend.com/domains), verify a sending subdomain such as
+   `notify.pizzeriamari.com`. Publish only the DNS records Resend provides for
+   this subdomain. Disable open and click tracking. Create a sending-only API
+   key restricted to that domain. Replies go to hello@pizzeriamari.com.
+2. In the [Square Developer Console](https://developer.squareup.com/apps),
+   select the app and environment that serve checkout. Create a webhook
+   subscription for **payment.created** and **payment.updated**, using the
+   app's Square API version. The notification URL must exactly match
+   `PUBLIC_BASE_URL` plus `/webhooks/square/payment` (no trailing slash):
+   `https://order.pizzeriamari.com/webhooks/square/payment` in production.
+   Use the subscription's signature key, not the Square access token.
+3. Set these runtime variables on the ordering web service. Replace the
+   pilot address with an inbox you control. Encrypt both keys; do not paste
+   them into GitHub or logs. Redeploy.
+
+```dotenv
+CONFIRMATION_EMAILS_ENABLED=true
+PICKUP_TIME_CHANGES_ENABLED=true
+CONFIRMATION_ONLY_TO=your-own-address@example.com
+RESEND_FROM=orders@notify.pizzeriamari.com
+RESEND_API_KEY=replace-with-sending-key
+SQUARE_WEBHOOK_SIGNATURE_KEY=replace-with-signature-key
+```
+
+4. Only orders with a matching Square pickup recipient qualify during this
+   pilot. No mail is redirected. Even Sandbox sends real email if configured!
+   Use your address for a paid hosted checkout with two available times more
+   than 45 minutes away. Square test notifications alone cannot generate a
+   real confirmation. Check the normal checkout and Square receipt, one
+   custom email, then open the button on another device. Review without
+   submitting; verify nothing moved. Confirm once, check the new fulfillment
+   in Square, Service Dashboard and both storefront slot counts, and verify
+   the link can't move it again. The original receipt, line-item note and
+   email retain the original time. Save the new time shown on screen.
+5. Clear `CONFIRMATION_ONLY_TO` and redeploy only when ready for all customers.
+   To stop new emails set `CONFIRMATION_EMAILS_ENABLED=false`. To disable
+   changes (including existing links), set `PICKUP_TIME_CHANGES_ENABLED=false`.
+   Neither switch changes ordering. Turning off email alone preserves issued links.
+
+### Scope and failure handling
+
+- Only verified, fully paid PMOC/PMGC scheduled pickups at the configured
+  location qualify. Gift-card, split, prepared and closed orders get no edit
+  button. A link is a private bearer credential. Only an open, single-payment
+  hosted order with a proposed or reserved pickup can move. Both times must
+  be over 45 minutes away. A review expires after 10 minutes. The final
+  versioned update changes only the fulfillment timestamp. If Square's answer
+  is uncertain, verify in Square before changing anything else.
+- Keep one instance and one threaded worker. Moves are serialized in process,
+  with fresh Square order search and capacity checks. Square cannot atomically
+  reserve capacity across orders; a concurrent payment or delayed Square sync
+  can still race a move. Check slot counts during the pilot.
+- Delivery is best effort, not a durable queue. Square can retry busy (503)
+  webhooks. Accepted events run in up to two background threads with three
+  attempts for transient errors. A restart after acknowledgment or prolonged
+  failure can lose an email. Events for payments older than 12 hours are
+  ignored. Duplicate events use the same [Resend idempotency key](https://resend.com/docs/dashboard/emails/idempotency-keys)
+  per order. Watch for `confirmation_configuration_incomplete`,
+  `confirmation_failed`, `confirmation_accepted`, `pickup_time_changed` and
+  `pickup_time_not_confirmed`. Check Square webhook history for rejected
+  requests and Resend for actual delivery/bounces. Never retry a payment
+  because an email is missing.

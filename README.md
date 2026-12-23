@@ -2,7 +2,7 @@
 
 A simple Flask ordering portal that uses Square as its business-data system of record while enforcing Pizzeria Mari's cart and pickup-slot rules.
 
-## Current v0.19.3 capabilities
+## Current v0.19.4 capabilities
 
 - Orders through seven days in advance with configurable 15-minute pickup times.
 - Recurring weekday and one-date pickup schedules with a separate pizza capacity for each time range.
@@ -107,6 +107,14 @@ When `SQUARE_APPLICATION_ID` is set, checkout also offers **Pay with a Gift Card
 Gift-card checkout intentionally does not offer online tipping or Marketing coupons. Payments API orders provide a Square receipt link on the confirmation page, but Square does not automatically email that receipt. Customers who want tips, coupons, digital wallets, or Square's emailed receipt can use the default hosted option.
 
 Do not set `SQUARE_ENVIRONMENT=production` with `DEMO_MODE=false` until the controlled-launch checklist is complete. Production mode charges real cards.
+
+## Optional pickup confirmation emails
+
+See [setup and private testing](DEPLOYMENT.md#6-optional-pickup-confirmations).
+Both new features default to off. A signed Square payment webhook triggers a
+separate Resend email, independent of checkout and Square receipts. Eligible
+customers can review and confirm one pickup-time change on the original day.
+No item changes, date changes, cancellations or refunds.
 
 ## Menu announcement
 
