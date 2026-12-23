@@ -14,6 +14,7 @@ import pytest
 from test_square import SquareFixture, csrf
 
 from app import create_app
+from app.startup_performance import prepare_app_for_serving
 
 NY = ZoneInfo("America/New_York")
 AT = datetime(2026, 8, 6, 16, tzinfo=NY)
@@ -25,6 +26,7 @@ class PickupSquare(SquareFixture):
     def __init__(self):
         super().__init__()
         self.writes = []
+        self.other_payments = []
         self.target = TARGET
         self.failure = None
         self.emails = []
@@ -43,7 +45,9 @@ class PickupSquare(SquareFixture):
         if path == "/v2/payments/PAYMENT":
             return httpx.Response(200, json={"payment": self.payment})
         if path == "/v2/payments":
-            return httpx.Response(200, json={"payments": [self.payment]})
+            return httpx.Response(
+                200, json={"payments": [self.payment, *self.other_payments]}
+            )
         if path == "/v2/orders/SQUARE_ORDER_12345678":
             order = self.created_order
             if request.method == "GET":
@@ -222,6 +226,55 @@ def counts(client):
     return app.extensions["square_commerce"].pizza_counts_by_slot(
         variation_ids={"VAR_PLAIN"}, now=app.config["TEST_NOW"]
     )
+
+
+def test_production_move_from_noon_leaves_second_order_alone():
+    app, square, _ = setup()
+    now = datetime(2026, 12, 23, 10, 40, tzinfo=NY)
+    app.config.update(
+        TEST_NOW=now,
+        PICKUP_SCHEDULE={"2026-12-23": (("12:00", "13:00", 1),)},
+    )
+    noon = now.replace(hour=12, minute=0).isoformat()
+    target = now.replace(hour=12, minute=45).isoformat()
+    one = now.replace(hour=13, minute=0).isoformat()
+    square.payment["created_at"] = now.isoformat()
+    first = square.created_order
+    first["created_at"] = now.isoformat()
+    first["line_items"] = first["line_items"][:1]
+    details = first["fulfillments"][0]["pickup_details"]
+    details["pickup_at"] = noon
+    square.other_payments.append(
+        {**square.payment, "id": "SECOND_PAYMENT", "order_id": "SECOND_ORDER"}
+    )
+    square.orders.append(
+        {
+            "id": "SECOND_ORDER",
+            "reference_id": "PMOC-" + "b" * 32,
+            "tenders": [{"payment_id": "SECOND_PAYMENT"}],
+            "state": "OPEN",
+            "location_id": first["location_id"],
+            "line_items": first["line_items"],
+            "fulfillments": [
+                {"type": "PICKUP", "pickup_details": {**details, "pickup_at": one}}
+            ],
+        }
+    )
+    prepare_app_for_serving(app, version=app.config["APP_VERSION"])
+    client, fields = open_link(app, square)
+    assert counts(client) == {noon: 1, one: 1}
+    options = client.post("/pickup", data=fields)
+    assert target in options.text and one not in options.text
+    data = review((client, square, fields), target)
+    before = len(square.requests)
+    result = client.post("/pickup", data=data)
+    assert result.status_code == 200 and "Pickup updated" in result.text
+    assert "Wednesday, December 23 at 12:45 PM" in result.text
+    assert any(r.url.path == "/v2/catalog/list" for r in square.requests[before:])
+    assert len(square.writes) == 1
+    assert counts(client) == {target: 1, one: 1}
+    drain(app)
+    assert len(square.emails) == 2
 
 
 def test_time_only_and_capacity_refresh(shop):
@@ -455,6 +508,8 @@ def drain(app):
 
 def test_change_day_and_send_replacement(shop):
     client, square, fields = shop
+    app = client.application
+    prepare_app_for_serving(app, version=app.config["APP_VERSION"])
     data = review(shop, FRIDAY)
     assert len(square.emails) == 1
     assert counts(client) == {AT.isoformat(): 2}
@@ -488,8 +543,9 @@ def test_change_day_and_send_replacement(shop):
 @pytest.mark.parametrize("reason", ["closure", "restriction", "special", "capacity"])
 def test_destination_revalidated_after_review(shop, reason):
     client, square, _ = shop
-    data = review(shop, FRIDAY)
     app = client.application
+    prepare_app_for_serving(app, version=app.config["APP_VERSION"])
+    data = review(shop, FRIDAY)
     if reason == "closure":
         app.config["PICKUP_SCHEDULE"] = {"2026-08-07": ()}
     if reason == "restriction":
@@ -510,7 +566,10 @@ def test_destination_revalidated_after_review(shop, reason):
                 ],
             }
         )
-    assert client.post("/pickup", data=data).status_code == 409
+    result = client.post("/pickup", data=data)
+    assert (
+        result.status_code == 409 and "That time is no longer available" in result.text
+    )
     drain(app)
     assert not square.writes and len(square.emails) == 1
 
