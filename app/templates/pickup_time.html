@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Change pickup time | Pizzeria Mari{% endblock %}
+{% block title %}Change pickup date or time | Pizzeria Mari{% endblock %}
+{% macro stamp(at) %}{{ at.strftime('%A, %B %-d at %-I:%M %p') }}{% endmacro %}
 {% macro fields() %}
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="token" value="{{ token }}">
@@ -10,7 +11,7 @@
     <h1>Unable to confirm pickup change</h1>
     <p role="alert">{{ error }}</p>
   {% elif start %}
-    <h1>Change pickup time</h1>
+    <h1>Change pickup date or time</h1>
     <p id="link-help">Open the complete link in your Pizzeria Mari confirmation email, including everything after the #.</p>
     <noscript>Please enable JavaScript to open the link.</noscript>
     <form id="lookup" method="post" hidden>
@@ -29,44 +30,65 @@
       }
     </script>
   {% else %}
-    <span class="eyebrow">{{ original.strftime('%A, %B %-d') }} · Troy, NY</span>
+    <span class="eyebrow">625 River St · Troy, NY</span>
     {% if success %}
       <div class="confirmation-mark">✓</div>
-      <h1>Pickup time changed</h1>
-      <p class="confirmation-time">Your new pickup time is <strong>{{ target.strftime('%-I:%M %p') }}</strong>.</p>
-      <p>Save this time. Your original email and receipt will still show {{ original.strftime('%-I:%M %p') }}. No new email will be sent.</p>
+      <h1>Pickup updated</h1>
+      <p class="confirmation-time">New pickup: <strong>{{ stamp(target) }}</strong></p>
+      <p>This replaces {{ stamp(original) }} on your original receipt.</p>
+      <p>{% if queued %}We’re sending an updated confirmation. {% endif %}Save your new pickup details here, too.</p>
     {% elif review %}
-      <h1>Review pickup time</h1>
+      <h1>Review your pickup</h1>
       <div class="confirmation-details">
-        <span>Current time</span><strong>{{ original.strftime('%-I:%M %p') }}</strong>
-        <span>New time</span><strong>{{ target.strftime('%-I:%M %p') }}</strong>
+        <span>Current pickup</span><strong>{{ stamp(original) }}</strong>
+        <span>New pickup</span><strong>{{ stamp(target) }}</strong>
       </div>
       <p>Nothing has changed yet. Your items and payment will stay the same.</p>
       <form method="post">
         {{ fields() }}
         <input type="hidden" name="review" value="{{ review }}">
-        <button class="button button-primary">Confirm new pickup time</button>
+        <button class="button button-primary">Confirm new pickup</button>
       </form>
       <form method="post">
         {{ fields() }}
-        <button class="button button-light">Choose another time</button>
+        <button class="button button-light">Choose another date or time</button>
       </form>
     {% else %}
-      <h1>Change pickup time</h1>
-      <p class="confirmation-time">Current pickup: <strong>{{ original.strftime('%-I:%M %p') }}</strong></p>
+      <h1>Change pickup date or time</h1>
+      <p class="confirmation-time">Current pickup: <strong>{{ stamp(original) }}</strong></p>
       {% if choices %}
-        <p>Choose another time on the same day. Both times must be more than 45 minutes away. This link allows one change.</p>
+        <p>Only dates and times that fit your entire order are shown. Both pickups must be more than 45 minutes away. You can make one change.</p>
         <form method="post">
           {{ fields() }}
-          <label for="target">New pickup time</label>
-          <select id="target" name="target" required>
-            <option value="">Select a time</option>
-            {% for iso, label in choices.items() %}<option value="{{ iso }}">{{ label }}</option>{% endfor %}
+          <label for="day">New pickup date</label>
+          <select id="day" name="day" required>
+            <option value="">Select a date</option>
+            {% for day, group in choices.items() %}<option value="{{ day }}">{{ group.label }}</option>{% endfor %}
           </select>
-          <button class="button button-primary">Review new time</button>
+          <label for="target">New pickup time</label>
+          <select id="target" name="target" required disabled>
+            <option value="">Select a time</option>
+          </select>
+          <button class="button button-primary">Review pickup</button>
         </form>
+        <script nonce="{{ csp_nonce }}">
+          const days = {{ choices|tojson }};
+          const day = document.getElementById("day");
+          const times = document.getElementById("target");
+          function showTimes() {
+            times.replaceChildren(new Option("Select a time", ""));
+            times.disabled = !day.value;
+            if (!times.disabled) {
+              for (const [iso, label] of Object.entries(days[day.value].times)) {
+                times.add(new Option(label, iso));
+              }
+            }
+          }
+          day.addEventListener("change", showTimes);
+          showTimes();
+        </script>
       {% else %}
-        <p>No other times are available for your order that day. Your pickup time hasn’t changed.</p>
+        <p>No other pickup dates or times are available for your order. Your pickup hasn’t changed.</p>
       {% endif %}
     {% endif %}
   {% endif %}

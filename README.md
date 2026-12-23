@@ -2,7 +2,7 @@
 
 A simple Flask ordering portal that uses Square as its business-data system of record while enforcing Pizzeria Mari's cart and pickup-slot rules.
 
-## Current v0.19.4 capabilities
+## Current v0.19.5 capabilities
 
 - Orders through seven days in advance with configurable 15-minute pickup times.
 - Recurring weekday and one-date pickup schedules with a separate pizza capacity for each time range.
@@ -113,8 +113,11 @@ Do not set `SQUARE_ENVIRONMENT=production` with `DEMO_MODE=false` until the cont
 See [setup and private testing](DEPLOYMENT.md#6-optional-pickup-confirmations).
 Both new features default to off. A signed Square payment webhook triggers a
 separate Resend email, independent of checkout and Square receipts. Eligible
-customers can review and confirm one pickup-time change on the original day.
-No item changes, date changes, cancellations or refunds.
+customers can review and confirm one pickup date or time change across the
+current storefront calendar. Both pickups must be more than 45 minutes away,
+with enough room for all the pizzas and a valid pickup day for every item.
+After a verified change, the site sends a separate pickup confirmation without
+another edit link. No item changes, cancellations or refunds.
 
 ## Menu announcement
 

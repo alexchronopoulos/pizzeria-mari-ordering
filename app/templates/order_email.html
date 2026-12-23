@@ -2,14 +2,21 @@
 <html lang="en">
 <body style="margin:0;background:#e3dcb5;color:#171717;font:17px/1.5 Arial,sans-serif;padding:16px">
   <div style="max-width:520px;margin:auto;background:#fffdf5;border:2px solid #171717">
-    <div style="background:#005586;color:#fffdf5;padding:18px 24px;font:bold 26px Georgia,serif">Pizzeria Mari</div>
+    <div style="background:#005586;color:#e3dcb5;padding:16px 18px;font:bold 26px Georgia,serif">
+      {% if logo %}
+        <img src="cid:mari-logo" alt="Pizzeria Mari" width="200" style="display:block;width:200px;max-width:100%;height:auto;border:0;color:#e3dcb5">
+      {% else %}Pizzeria Mari{% endif %}
+    </div>
     <div style="padding:24px">
-      <p style="margin:0">Order #{{ code }} confirmed</p>
+      <p style="margin:0">{% if previous %}Pickup updated · Order #{{ code }}{% else %}Order #{{ code }} confirmed{% endif %}</p>
       <h1 style="margin:12px 0;font: bold 26px/1.25 Georgia,serif">Pickup: {{ date }}</h1>
-      <p>625 River St · Troy, NY<br>All pickup times are local.</p>
+      <p>625 River St · Troy, NY</p>
+      {% if previous %}
+        <p>This replaces your previous pickup on {{ previous }}. Your items and payment are unchanged.</p>
+      {% endif %}
       {% if link %}
-        <a style="display:inline-block;padding:13px 20px;background:#f6e057;border:2px solid #171717;color:#171717;text-decoration:none;font-weight:bold" href="{{ link }}">Change pickup time</a>
-        <p style="font-size:15px">You can move your pickup once to an available time on the same day. Both times must be more than 45 minutes away. Please keep this link private.</p>
+        <a style="display:inline-block;padding:13px 20px;background:#f6e057;border:2px solid #171717;color:#171717;text-decoration:none;font-weight:bold" href="{{ link }}">Change pickup date or time</a>
+        <p style="font-size:15px">You can move your pickup once to another available date or time. Both times must be more than 45 minutes away. Please keep this link private.</p>
       {% endif %}
       <hr style="border:0;border-top:1px solid #bbb">
       {% for item in items %}

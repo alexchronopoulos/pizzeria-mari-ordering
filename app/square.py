@@ -975,11 +975,15 @@ class SquareCommerce:
         location_id: str,
         timezone_name: str,
         availability_cache_seconds: float = 5.0,
+        advance_days: int = 7,
     ) -> None:
         self.client = client
         self.location_id = location_id
         self.timezone = ZoneInfo(timezone_name)
         self.availability_cache_seconds = max(0.0, availability_cache_seconds)
+        # A customer can order a full window ahead, then move it once
+        # by another window. Include the whole first calendar day too.
+        self.capacity_history_days = max(10, 2 * advance_days + 1)
         self._pizza_counts_cache: dict[str, int] | None = None
         self._pizza_counts_cache_ids: frozenset[str] = frozenset()
         self._pizza_counts_cached_at = 0.0
@@ -1034,10 +1038,8 @@ class SquareCommerce:
     def _fetch_pizza_counts(
         self, *, variation_ids: set[str], now: datetime, for_move: bool = False
     ) -> dict[str, int]:
-        # Pickup is offered seven days ahead. Ten days covers every order that
-        # can still affect a displayed slot without scanning a month of the
-        # merchant's unrelated in-person payments.
-        created_after = now - timedelta(days=10)
+        # Moving a fulfillment does not change order or payment creation dates.
+        created_after = now - timedelta(days=self.capacity_history_days)
         orders = self.client.search_orders(
             location_id=self.location_id,
             created_after=created_after,

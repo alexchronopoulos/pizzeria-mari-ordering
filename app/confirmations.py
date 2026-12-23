@@ -14,7 +14,6 @@ import httpx
 from flask import Blueprint, current_app, render_template, request
 
 from .operations import log_event
-from .pickup_time import Unavailable, change_link, verified_payments
 from .routes import _now
 from .square import SquareAPIError
 
@@ -77,32 +76,78 @@ def payment_event():
 
     # Never wait for mail or queue an unbounded backlog on the web server.
     # Square retries if both slots are busy or the thread can't start.
+    return ("", 204) if _start(app, _confirm, order_id, payment_id) else ("", 503)
+
+
+def _start(app, job, order_id, *args):
     slots = app.extensions["confirmation_workers"]
     if not slots.acquire(blocking=False):
-        return "", 503
+        return False
     try:
         threading.Thread(
             target=_worker,
-            args=(app, order_id, payment_id),
+            args=(app, job, order_id, args),
             name="pickup-confirmation",
             daemon=True,
         ).start()
     except (RuntimeError, OSError):
         slots.release()
-        return "", 503
-    return "", 204
+        return False
+    return True
+
+
+def _recipient(order):
+    (pickup,) = order["fulfillments"]
+    address = pickup["pickup_details"]["recipient"]["email_address"].strip()
+    pilot = current_app.config["CONFIRMATION_ONLY_TO"]
+    if ADDRESS.fullmatch(address) and (
+        not pilot or pilot.casefold() == address.casefold()
+    ):
+        return address
+    return None
+
+
+def notify_pickup_change(order, original, target, key):
+    """Best effort only, after a verified Square update. Never issue a new link."""
+    reason = "unconfigured_or_busy"
+    try:
+        app = current_app._get_current_object()
+        cfg = app.config
+        if not cfg["CONFIRMATION_EMAILS_ENABLED"] or cfg["DEMO_MODE"]:
+            return False
+        address = _recipient(order)
+        if not address:
+            return False
+        if (
+            cfg["RESEND_API_KEY"]
+            and ADDRESS.fullmatch(cfg["RESEND_FROM"])
+            and _start(
+                app, _send, order["id"], order, address, target, None, original, key
+            )
+        ):
+            return True
+    except Exception as exc:  # noqa: BLE001 - notification is outside the successful move
+        reason = type(exc).__name__
+    log_event(
+        current_app.logger,
+        "pickup_email_not_queued",
+        level=logging.WARNING,
+        square_order_id=order["id"],
+        reason=reason,
+    )
+    return False
 
 
 class NotReady(Exception):
     """Square may deliver a payment before its order is fully updated."""
 
 
-def _worker(app, order_id, payment_id):
+def _worker(app, job, order_id, args):
     try:
         with app.app_context():
             for attempt in range(3):
                 try:
-                    _confirm(order_id, payment_id)
+                    job(order_id, *args)
                     return
                 except (
                     NotReady,
@@ -132,7 +177,8 @@ def _worker(app, order_id, payment_id):
 
 
 def _confirm(order_id, payment_id):
-    cfg = current_app.config
+    from .pickup_time import Unavailable, change_link, verified_payments
+
     commerce = current_app.extensions["square_commerce"]
     order = commerce.client.retrieve_order(order_id)
     if (
@@ -159,14 +205,8 @@ def _confirm(order_id, payment_id):
     if not when.tzinfo or when <= _now() or details.get("schedule_type") != "SCHEDULED":
         return
     when = when.astimezone(commerce.timezone)
-    address = details["recipient"]["email_address"].strip()
-    if not ADDRESS.fullmatch(address):
-        return
-    # A pilot address is a filter, never a redirect of someone else's link.
-    if (
-        cfg["CONFIRMATION_ONLY_TO"]
-        and cfg["CONFIRMATION_ONLY_TO"].casefold() != address.casefold()
-    ):
+    address = _recipient(order)
+    if not address:
         return
     try:
         payments = verified_payments(commerce, order)
@@ -175,28 +215,46 @@ def _confirm(order_id, payment_id):
     if payment_id not in payments:
         raise NotReady
 
-    link = change_link(order, when, payments)
+    _send(order_id, order, address, when, change_link(order, when, payments))
+
+
+def _send(order_id, order, address, when, link, original=None, change_key=None):
+    cfg = current_app.config
     code = order_id[-8:].upper()
     date = when.strftime("%A, %B %-d at %-I:%M %p")
+    previous = original.strftime("%A, %B %-d at %-I:%M %p") if original else None
+    subject = "Pickup updated" if previous else "Order confirmed"
+    event = f"mari-pickup/{change_key}" if previous else "mari-confirm"
     total = f"${order['total_money']['amount'] / 100:.2f}"
     text = (
-        f"Pizzeria Mari · Order {code} confirmed\n\nPickup: {date} (Troy time)\n"
+        f"Pizzeria Mari · {subject} · #{code}\n\nPickup: {date}\n"
         f"625 River St, Troy, NY\nOrder total: {total}\n\n"
     )
+    if previous:
+        text += f"This replaces your previous pickup on {previous}. Your items and payment are unchanged.\n\n"
     if link:
         text += (
-            "Change pickup time once on the same day. Both times must be more "
+            "Change your pickup date or time once. Both times must be more "
             f"than 45 minutes away. Keep this link private:\n{link}\n\n"
         )
     text += "Need help? Reply to this email, email hello@pizzeriamari.com or message @pizzeria_mari."
+    try:
+        with current_app.open_resource(
+            "static/images/pizzeria-mari-logo-cream.png"
+        ) as image:
+            logo = base64.b64encode(image.read()).decode("ascii")
+    except OSError:
+        logo = None
     payload = {
         "from": f"Pizzeria Mari <{cfg['RESEND_FROM']}>",
         "to": [address],
         "reply_to": "hello@pizzeriamari.com",
-        "subject": f"Order confirmed · Pizzeria Mari · {date}",
+        "subject": f"{subject} · Pizzeria Mari · {date}",
         "text": text,
         "html": render_template(
             "order_email.html",
+            previous=previous,
+            logo=bool(logo),
             code=code,
             date=date,
             total=total,
@@ -204,12 +262,20 @@ def _confirm(order_id, payment_id):
             link=link,
         ),
     }
+    if logo:
+        payload["attachments"] = [
+            {
+                "filename": "pizzeria-mari.png",
+                "content_id": "mari-logo",
+                "content": logo,
+            }
+        ]
     with httpx.Client(timeout=5, transport=cfg.get("RESEND_HTTP_TRANSPORT")) as client:
         response = client.post(
             "https://api.resend.com/emails",
             headers={
                 "Authorization": f"Bearer {cfg['RESEND_API_KEY']}",
-                "Idempotency-Key": f"mari-confirm/{cfg['SQUARE_ENVIRONMENT']}/{order_id}",
+                "Idempotency-Key": f"{event}/{cfg['SQUARE_ENVIRONMENT']}/{order_id}",
             },
             json=payload,
         )
