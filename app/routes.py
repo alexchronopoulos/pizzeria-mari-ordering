@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import logging
 import secrets
 import re
@@ -882,20 +883,35 @@ def api_checkout_quote():
     return jsonify(_checkout_totals(pricing, tip_cents, tip_label))
 
 
-def _sms_consent() -> dict[str, str] | None:
+def _sms_consent(phone, attempt_id, payment_method, selected) -> dict[str, str] | None:
     if not current_app.config["SMS_CONSENT_ENABLED"]:
         return None
     updates = request.form.getlist("sms_order_updates") == [SMS_CONSENT_VERSION]
     feedback = request.form.getlist("sms_feedback") == [SMS_CONSENT_VERSION]
     if not updates and not feedback:
         return None
-    return {
+    consent = {
         "sms_order_updates": "true" if updates else "false",
         "sms_feedback": "true" if feedback else "false",
         "sms_consent_version": SMS_CONSENT_VERSION,
         "sms_consent_source": "web_checkout",
         "sms_consent_at": _now().isoformat(timespec="seconds"),
+        "sms_original_at": str(int(selected.timestamp())),
     }
+    prefix = "PMGC-" if payment_method == "gift_card" else "PMOC-"
+    reference = prefix + attempt_id.replace("-", "")
+    consent["sms_binding"] = sms_binding(reference, phone, consent)
+    return consent
+
+
+def sms_binding(reference, phone, metadata):
+    """Do not transfer opt-in to an edited phone number or another order."""
+    values = [reference, phone] + [metadata[key] for key in (
+        "sms_order_updates", "sms_feedback", "sms_consent_source",
+        "sms_consent_version", "sms_consent_at", "sms_original_at",
+    )]
+    return hmac.digest(current_app.secret_key.encode(),
+                       ("sms-v1:" + "|".join(values)).encode(), "sha256").hex()
 
 
 @storefront.route("/checkout", methods=["GET", "POST"])
@@ -1034,7 +1050,7 @@ def checkout():
                         "created_at": _now().isoformat(),
                     }
                     hydrated_lines = _hydrated_lines(lines, items_by_id)
-                    consent = _sms_consent()
+                    consent = _sms_consent(phone, attempt_id, payment_method, selected)
                     if consent:
                         customer["sms_consent"] = consent
                     if payment_method == "gift_card":

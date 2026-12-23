@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hmac
 import json
 import logging
@@ -58,6 +59,15 @@ def _signer():
 
 def _early(at):
     return at.timestamp() - _now().timestamp() > 45 * 60
+
+
+def _adjustable(pickup):
+    # RESERVED can already be present when an order arrives. Only use it
+    # as a hard stop if the merchant explicitly enables that policy.
+    return pickup["state"] == "PROPOSED" or (
+        pickup["state"] == "RESERVED"
+        and not current_app.config["PICKUP_LOCK_ON_RESERVED"]
+    )
 
 
 def verified_payments(commerce, order):
@@ -119,7 +129,7 @@ def change_link(order, at, payments):
         and order["reference_id"].startswith(CHECKOUT_REFERENCE_PREFIX)
         and len(payments) == 1
         and pickup.get("uid")
-        and pickup["state"] in {"PROPOSED", "RESERVED"}
+        and _adjustable(pickup)
     ):
         return None
     token = _signer().dumps(
@@ -128,7 +138,34 @@ def change_link(order, at, payments):
     return current_app.config["PUBLIC_BASE_URL"] + "/pickup#" + token
 
 
+def sms_change_link(order, at, payments):
+    """Compact signed fragment. Never shorten via a third-party redirect."""
+    if not change_link(order, at, payments):
+        return None
+    data = (int(at.timestamp()).to_bytes(4, "big")
+            + bytes.fromhex(_fingerprint(order, payments))[:16]
+            + order["id"].encode("ascii"))
+    signature = hmac.digest(current_app.secret_key.encode(), b"sms-pickup:" + data, "sha256")[:16]
+    token = base64.urlsafe_b64encode(data + signature).decode().rstrip("=")
+    return current_app.config["PUBLIC_BASE_URL"] + "/pickup#s." + token
+
+
 def _decode(token, zone):
+    if token.startswith("s."):
+        try:
+            raw = base64.b64decode(token[2:] + "=" * (-len(token[2:]) % 4),
+                                   altchars=b"-_", validate=True)
+            data, signature = raw[:-16], raw[-16:]
+            expected = hmac.digest(current_app.secret_key.encode(), b"sms-pickup:" + data, "sha256")[:16]
+            canonical = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+            if (len(data) <= 20 or canonical != token[2:]
+                    or not hmac.compare_digest(expected, signature)):
+                raise BadData("Invalid SMS token")
+            at = datetime.fromtimestamp(int.from_bytes(data[:4], "big"), zone)
+            _check(_early(at), CUTOFF)
+            return data[20:].decode("ascii"), at, data[4:20]
+        except ValueError as exc:
+            raise BadData("Invalid SMS token") from exc
     order_id, when, fingerprint = _signer().loads(token)
     at = datetime.fromisoformat(when).astimezone(zone)
     _check(_early(at), CUTOFF)
@@ -146,7 +183,7 @@ def _fulfillment(order, at):
         and type(order["version"]) is int
         and pickup["type"] == "PICKUP"
         and pickup["uid"]
-        and pickup["state"] in {"PROPOSED", "RESERVED"}
+        and _adjustable(pickup)
         and details["schedule_type"] == "SCHEDULED"
         and instant.tzinfo is not None
     )
@@ -164,7 +201,10 @@ def _paid_pickup(commerce, order_id, fingerprint, at, menu):
     uid = _fulfillment(order, at)
     _check(len(order["tenders"]) == 1, CHANGED)
     payments = verified_payments(commerce, order)
-    _check(len(payments) == 1 and _fingerprint(order, payments) == fingerprint, CHANGED)
+    expected = _fingerprint(order, payments)
+    if isinstance(fingerprint, bytes):
+        expected = bytes.fromhex(expected)[:16]
+    _check(len(payments) == 1 and hmac.compare_digest(expected, fingerprint), CHANGED)
     pizzas = 0
     items = menu.items_by_id
     purchased = {}
