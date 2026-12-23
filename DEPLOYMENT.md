@@ -52,6 +52,10 @@ Each checkbox is independent, optional and initially clear. Selecting either
 adds both choices, source, timestamp and notice version to private order
 metadata, using the existing pickup contact. The flag does not send texts.
 Keep notice versions in Git and increment `SMS_CONSENT_VERSION` for wording changes.
+Version 2 adds one pickup change notice to order updates. Existing version 1
+orders remain eligible only for their original choices. Before going live,
+check the registration, opt-in preview and Twilio HELP/START copy for the
+new limit: up to three order updates plus one separate feedback request.
 
 1. Leave the email webhook and its signing key alone. In the same Square app
    add a **separate** subscription to `PUBLIC_BASE_URL/webhooks/square/sms`
@@ -71,13 +75,16 @@ Keep notice versions in Git and increment `SMS_CONSENT_VERSION` for wording chan
 3. First use a **private** deployment: SMS_CONSENT_ENABLED shows choices to
    everyone. Set SMS_ONLY_TO to your own +1 number (a filter, never a redirect).
    Leave SMS_ALLOW_ALL=false and SMS_DRY_RUN=true. Set SMS_ENABLED,
-   SMS_ORDER_CONFIRMATION and SMS_ORDER_READY to true. Enable SMS_ORDER_FEEDBACK
+   SMS_ORDER_CONFIRMATION, SMS_ORDER_PICKUP_CHANGE and SMS_ORDER_READY to true.
+   Enable SMS_ORDER_FEEDBACK
    only when every tool marks pickup completed at handoff, **not boxing**.
    Adjust the legacy dashboard first or use Square directly. Feedback is scheduled
    with Twilio 60 minutes after picked_up_at, not at the scheduled pickup time.
 4. Test a new opted-in checkout. Verify Square retained the signed metadata,
    original recipient and reference, and check sms_preview logs. No Twilio
-   requests or reply forwarding in dry run. Test PREPARED (ready_at) then
+   requests or reply forwarding in dry run. Reschedule once via the link:
+   expect kind=pickup_change with the existing order.updated subscription.
+   Then test PREPARED (ready_at) then
    COMPLETED (picked_up_at) directly in Square with the dashboard offline.
    Verify that unpaid, refunded, stale and unchecked orders produce no texts.
    A payment alone cannot trigger feedback. Already closed gift-card orders
@@ -96,6 +103,18 @@ inspect sms_send_unconfirmed and Twilio logs. sms_accepted is not delivery.
 Monitor inbound failures in Twilio too. SMS_ENABLED=false stops new processing;
 also hide consent and cancel already scheduled messages in Twilio if necessary.
 Do not change the stable app secret: it binds consent and private pickup links.
+
+For a missing preview, filter by square_order_id and inspect sms_skipped reasons.
+If ready_at is absent, only a recent signed order.fulfillment.updated transition
+from PROPOSED or RESERVED to PREPARED on the same pickup and order version
+can supply the time (ready_time_source=fulfillment_updated_at). A companion
+order.updated event can still log missing_ready_at. Check both events.
+
+Pickup change texts use the first fresh matching order.updated event where the
+live future pickup differs from the signed original time on an open hosted order.
+This also covers a time moved directly in Square. No additional change link is
+issued. Only one change text per order is supported; use a new test order after
+enabling this feature. Preview deduplication is per worker; live claims use Sync.
 
 `PICKUP_SCHEDULE` is optional. For App Platform, enter raw JSON without shell or
 `.env` quote characters. The complete format and examples are in `README.md`.
@@ -129,7 +148,7 @@ Check health:
 curl --fail --show-error https://order.pizzeriamari.com/health
 ```
 
-It should report version `0.19.8` and `ordering_enabled: false`. The home page should show the Square fallback link.
+It should report version `0.19.10` and `ordering_enabled: false`. The home page should show the Square fallback link.
 
 Then run the Sandbox test matrix and these controlled Production transactions at the unadvertised URL:
 

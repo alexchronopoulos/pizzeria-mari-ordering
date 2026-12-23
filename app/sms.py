@@ -24,7 +24,7 @@ PAYMENT_EVENTS = {"payment.created", "payment.updated"}
 
 
 def configure_sms(app, env):
-    for name in ("SMS_ENABLED", "SMS_ORDER_CONFIRMATION", "SMS_ORDER_READY",
+    for name in ("SMS_ENABLED", "SMS_ORDER_CONFIRMATION", "SMS_ORDER_READY", "SMS_ORDER_PICKUP_CHANGE",
                  "SMS_ORDER_FEEDBACK", "SMS_ALLOW_ALL", "PICKUP_LOCK_ON_RESERVED"):
         app.config[name] = env.get(name, "").strip().lower() == "true"
     app.config["SMS_DRY_RUN"] = env.get("SMS_DRY_RUN", "").strip().lower() != "false"
@@ -49,116 +49,171 @@ def _permitted(phone):
     )
 
 
-def _recipient(order, details, purpose):
+class Skip(Exception):
+    """A fixed, non-sensitive reason for acknowledging without sending."""
+
+
+def _checked_recipient(order, details, purpose):
     meta = order.get("metadata") or {}
-    if (meta.get("sms_consent_version") != SMS_CONSENT_VERSION
-            or meta.get("sms_consent_source") != "web_checkout"
-            or meta.get(purpose) != "true"):
-        return None
+    if not meta.get("sms_binding"):
+        raise Skip("missing_consent_metadata")
+    if (meta.get("sms_consent_version") not in {"1", SMS_CONSENT_VERSION}
+            or meta.get("sms_consent_source") != "web_checkout"):
+        raise Skip("invalid_consent_metadata")
+    if meta.get(purpose) != "true":
+        raise Skip("not_opted_in")
     try:
         phone = _normalize_phone(details["recipient"]["phone_number"])
         tag = sms_binding(order["reference_id"], phone, meta)
-        if _permitted(phone) and hmac.compare_digest(tag, meta.get("sms_binding", "")):
-            return phone
+        if not hmac.compare_digest(tag, meta["sms_binding"]):
+            raise Skip("consent_binding_mismatch")
+        if not _permitted(phone):
+            raise Skip("recipient_not_permitted")
+        return phone
     except (KeyError, ValueError, TypeError, AttributeError):
-        pass
-    return None
+        raise Skip("invalid_consent_metadata") from None
+
+
+def _recipient(order, details, purpose):
+    try:
+        return _checked_recipient(order, details, purpose)
+    except Skip:
+        return None
 
 
 def _age(value):
     return (_now().astimezone(UTC) - datetime.fromisoformat(value)).total_seconds()
 
 
+def _fresh(value):
+    try:
+        return -60 <= _age(value) < 600
+    except (ValueError, TypeError):
+        return False
+
+
 class Retry(Exception):
     """No send attempted. Ask Square to redeliver the webhook."""
 
 
-def _event(event):
+def _event(event, trace):
     kind = event.get("type")
     if kind not in ORDER_EVENTS | PAYMENT_EVENTS:
         return None
+    trace["webhook_type"] = kind
     data = event["data"]["object"]
+    obj = data["payment" if kind in PAYMENT_EVENTS else kind.replace(".", "_")]
+    if ORDER_ID.fullmatch(obj.get("order_id") or ""):
+        trace["square_order_id"] = obj["order_id"]
     transitions = None
+    updated_at = None
     if kind in PAYMENT_EVENTS:
-        obj = data["payment"]
         if (obj["status"] != "COMPLETED" or obj.get("refund_ids")
                 or not obj.get("order_id") or not obj.get("id")
                 or not -60 <= _age(obj["created_at"]) < 1800):
-            return None
+            raise Skip("ineligible_payment_event")
         payment_id = obj["id"]
     else:
-        obj = data[kind.replace(".", "_")]
         if not -60 <= _age(event["created_at"]) < 3600:
-            return None
+            raise Skip("stale_event")
         payment_id = None
+        if obj.get("state") == "OPEN" and _fresh(event["created_at"]):
+            updated_at = obj.get("updated_at")
         if kind == "order.fulfillment.updated":
             transitions = {
-                (change["fulfillment_uid"], change["new_state"])
+                (change["fulfillment_uid"], change["new_state"]): change.get("old_state")
                 for change in obj.get("fulfillment_update", [])
                 if change.get("new_state") in {"PREPARED", "COMPLETED"}
                 and change.get("old_state") != change.get("new_state")
             }
             if not transitions:
-                return None
+                raise Skip("no_notifiable_transition")
     if obj["location_id"] != current_app.config["SQUARE_LOCATION_ID"]:
-        return None
+        raise Skip("location_mismatch")
     if not ORDER_ID.fullmatch(obj["order_id"]):
         raise ValueError
-    return obj["order_id"], payment_id, obj.get("version") if not payment_id else None, transitions
+    return payment_id, obj.get("version") if not payment_id else None, transitions, updated_at
 
 
-def _plan(order_id, payment_id, version, transitions):
+def _plan(trace, payment_id, version, transitions, updated_at):
+    order_id = trace["square_order_id"]
     cfg = current_app.config
     commerce = current_app.extensions["square_commerce"]
     order = commerce.client.retrieve_order(order_id)
     if (order.get("id") != order_id or order.get("location_id") != commerce.location_id
             or not REFERENCE.fullmatch(order.get("reference_id") or "")
             or order.get("returns") or order.get("state") == "CANCELED"):
-        return
+        raise Skip("ineligible_order")
     if version and order["version"] < version:
         raise Retry
     if payment_id and (order.get("state") == "DRAFT" or not order.get("tenders")):
         raise Retry
     if order.get("state") not in {"OPEN", "COMPLETED"} or len(order.get("fulfillments", [])) != 1:
-        return
+        raise Skip("ineligible_fulfillment")
     pickup = order["fulfillments"][0]
     details = pickup.get("pickup_details") or {}
     if pickup.get("type") != "PICKUP" or details.get("schedule_type") != "SCHEDULED":
-        return
+        raise Skip("not_scheduled_pickup")
     state = pickup.get("state")
-    if transitions is not None and (pickup.get("uid"), state) not in transitions:
-        return
+    transition = (pickup.get("uid"), state)
+    if transitions is not None and transition not in transitions:
+        raise Skip("fulfillment_state_mismatch")
+    current_version = type(version) is int and version > 0 and version == order["version"]
     send_at = None
     if payment_id:
         if state not in {"PROPOSED", "RESERVED"}:
-            return
+            raise Skip("fulfillment_state_mismatch")
         kind = "confirmation"
     elif state == "PREPARED" and order["state"] == "OPEN":
-        if not details.get("ready_at") or not -60 <= _age(details["ready_at"]) < 600:
-            return
         kind = "ready"
+        trace["kind"] = kind
+        if details.get("ready_at") is not None:
+            trace["ready_time_source"] = "ready_at"
+            if not _fresh(details["ready_at"]):
+                raise Skip("stale_or_invalid_ready_at")
+        else:
+            # A generic order edit cannot prove when the pickup became ready.
+            if (not current_version or not transitions or not updated_at
+                    or transitions[transition] not in {"PROPOSED", "RESERVED"}):
+                raise Skip("missing_ready_at")
+            trace["ready_time_source"] = "fulfillment_updated_at"
+            if not _fresh(updated_at):
+                raise Skip("stale_or_invalid_transition")
+    elif state in {"PROPOSED", "RESERVED"} and order["state"] == "OPEN":
+        kind = "pickup_change"
+        if (trace["webhook_type"] != "order.updated" or not current_version
+                or not _fresh(updated_at) or not order["reference_id"].startswith("PMOC-")):
+            raise Skip("no_current_pickup_update")
     elif state == "COMPLETED":
         # Payment alone can close a gift-card order. Require actual pickup.
         if not details.get("picked_up_at") or details.get("expired_at"):
-            return
+            raise Skip("pickup_not_confirmed")
         minutes = int(cfg["SMS_FEEDBACK_DELAY_MINUTES"])
         if not 16 <= minutes <= 1440 or not -60 <= _age(details["picked_up_at"]) <= minutes * 60 - 930:
-            return
+            raise Skip("outside_feedback_window")
         kind = "feedback"
         send_at = datetime.fromisoformat(details["picked_up_at"]).astimezone(UTC) + timedelta(minutes=minutes)
     else:
-        return
+        raise Skip("fulfillment_state_mismatch")
+    trace["kind"] = kind
     if not cfg["SMS_ORDER_" + kind.upper()]:
-        return
-    phone = _recipient(order, details, "sms_feedback" if kind == "feedback" else "sms_order_updates")
-    if not phone:
-        return
+        raise Skip("notification_disabled")
+    phone = _checked_recipient(order, details, "sms_feedback" if kind == "feedback" else "sms_order_updates")
     at = datetime.fromisoformat(details["pickup_at"])
     if not at.tzinfo:
-        return
+        raise Skip("invalid_pickup_time")
     at = at.astimezone(commerce.timezone)
-    if payment_id and (at <= _now() or str(int(at.timestamp())) != order["metadata"]["sms_original_at"]):
-        return
+    meta = order["metadata"]
+    original = str(int(at.timestamp())) == meta["sms_original_at"]
+    if payment_id and (at <= _now() or not original):
+        raise Skip("confirmation_superseded")
+    if kind == "pickup_change":
+        if meta["sms_consent_version"] != SMS_CONSENT_VERSION:
+            raise Skip("prior_consent_version")
+        if original or at <= _now():
+            raise Skip("no_new_pickup_time")
+    if not order.get("tenders"):
+        raise Skip("payment_not_verified")
     if payment_id and payment_id not in {commerce._payment_id(t) for t in order["tenders"]}:
         raise Retry
     payments = verified_payments(commerce, order)
@@ -167,12 +222,16 @@ def _plan(order_id, payment_id, version, transitions):
         body = f"Pizzeria Mari: Confirmed for {at:%a %m/%d %-I:%M %p}."
         if link:
             body += f" Change pickup: {link}"
-        body += " Up to 3 msgs/order. Msg & data rates may apply. HELP for help. Reply STOP to opt out."
+        limit = (2 if meta["sms_consent_version"] == "1" else 3) + (meta["sms_feedback"] == "true")
+        body += f" Up to {limit} msgs/order. Msg & data rates may apply. HELP for help. Reply STOP to opt out."
+    elif kind == "pickup_change":
+        body = (f"Pizzeria Mari: Pickup updated to {at:%a %m/%d at %-I:%M %p}. "
+                "625 River St, Troy, NY. Reply STOP to opt out.")
     elif kind == "ready":
         body = "Pizzeria Mari: Your order is ready for pickup at 625 River St, Troy, NY. Thanks for ordering! Reply STOP to opt out."
     else:
         body = "Pizzeria Mari: Thanks for ordering! How was everything? Reply to this text to share private feedback with us. Reply STOP to opt out."
-    return kind, phone, body, send_at
+    return phone, body, send_at
 
 
 def _auth():
@@ -184,18 +243,19 @@ def _auth():
     return account, token
 
 
-def _dispatch(order_id, plan):
-    kind, phone, body, send_at = plan
+def _dispatch(trace, phone, body, send_at):
+    order_id, kind = trace["square_order_id"], trace["kind"]
     cfg = current_app.config
     key = f"mari-{cfg['SQUARE_ENVIRONMENT']}-{kind}-{order_id}"
     if cfg["SMS_DRY_RUN"]:
         preview = current_app.extensions["sms_preview"]
-        if key not in preview:
-            if len(preview) >= 2048:
-                preview.pop(next(iter(preview)))
-            preview[key] = True
-            log_event(current_app.logger, "sms_preview", square_order_id=order_id, kind=kind,
-                      scheduled=bool(send_at), characters=len(body))
+        if key in preview:
+            raise Skip("duplicate_notification")
+        if len(preview) >= 2048:
+            preview.pop(next(iter(preview)))
+        preview[key] = True
+        log_event(current_app.logger, "sms_preview", **trace,
+                  scheduled=bool(send_at), characters=len(body))
         return
     account, token = _auth()
     service = cfg["TWILIO_MESSAGING_SERVICE_SID"]
@@ -216,7 +276,7 @@ def _dispatch(order_id, plan):
         claim = client.post(f"https://sync.twilio.com/v1/Services/{sync}/Documents",
                             data={"UniqueName": key, "Data": "{}", "Ttl": "1209600"})
         if claim.status_code == 409:
-            return
+            raise Skip("duplicate_notification")
         if claim.status_code != 201:
             raise Retry
         # At most once: even on a lost response we cannot safely repeat the POST.
@@ -232,8 +292,7 @@ def _dispatch(order_id, plan):
                       square_order_id=order_id, kind=kind, error_type=type(exc).__name__,
                       status=getattr(getattr(exc, "response", None), "status_code", None))
             return
-        log_event(current_app.logger, "sms_accepted", square_order_id=order_id,
-                  kind=kind, message_sid=sid, scheduled=bool(send_at))
+        log_event(current_app.logger, "sms_accepted", **trace, message_sid=sid, scheduled=bool(send_at))
 
 
 def _run(callback, *args):
@@ -254,10 +313,13 @@ def _run(callback, *args):
     return "", 204
 
 
-def _process(*event):
-    plan = _plan(*event)
-    if plan:
-        _dispatch(event[0], plan)
+def _process(trace, *event):
+    try:
+        _dispatch(trace, *_plan(trace, *event))
+    except Skip as exc:
+        log_event(current_app.logger, "sms_skipped", reason=str(exc), **trace)
+    except Unavailable:
+        log_event(current_app.logger, "sms_skipped", reason="payment_not_verified", **trace)
 
 
 @sms.post(SQUARE_PATH)
@@ -272,13 +334,17 @@ def square_event():
     expected = base64.b64encode(hmac.digest(key.encode(), signed, "sha256"))
     if not hmac.compare_digest(expected, request.headers.get("x-square-hmacsha256-signature", "").encode()):
         return "", 403
+    trace = {}
     try:
-        parsed = _event(request.get_json(silent=True))
+        parsed = _event(request.get_json(silent=True), trace)
+    except Skip as exc:
+        log_event(current_app.logger, "sms_skipped", reason=str(exc), **trace)
+        return "", 204
     except (KeyError, TypeError, ValueError, AttributeError):
         return "", 400
     if not parsed:
         return "", 204
-    return _run(_process, *parsed)
+    return _run(_process, trace, *parsed)
 
 
 def _context(phone):

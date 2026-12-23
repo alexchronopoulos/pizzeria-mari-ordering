@@ -1111,7 +1111,7 @@ def test_page_picker_and_cart_edits_reuse_square_reads(square_app):
 
 def test_production_warmup_keeps_inventory_off_initial_page_load(square_app):
     square_app.square_fixture.inventory_counts["VAR_SIDE"] = 4
-    prepare_app_for_serving(square_app, version="0.19.8")
+    prepare_app_for_serving(square_app, version="0.19.10")
 
     def request_count(path: str) -> int:
         return sum(
@@ -1371,7 +1371,7 @@ def test_square_checkout_redirects_to_hosted_payment_and_confirms_return(square_
     assert handoff.status_code == 200
     assert b"Opening Square" in handoff.data
     assert b'id="square-checkout-link" href="https://sandbox.square.link/u/test-checkout"' in handoff.data
-    assert b"/static/square-redirect.js?v=0.19.8" in handoff.data
+    assert b"/static/square-redirect.js?v=0.19.10" in handoff.data
     assert "form-action 'self'" in handoff.headers["Content-Security-Policy"]
     handoff_javascript = client.get("/static/square-redirect.js").get_data(as_text=True)
     assert "window.location.replace(link.href)" in handoff_javascript
@@ -1686,13 +1686,14 @@ def test_sms_registration_pages_are_public_even_when_paused(square_app):
 
 
 @pytest.mark.parametrize(("enabled", "choices", "expected"), [
-    (False, {"sms_order_updates": "1", "sms_feedback": "1"}, None),
+    (False, {"sms_order_updates": "2", "sms_feedback": "2"}, None),
+    (True, {"sms_order_updates": "1", "sms_feedback": "1"}, None),
     (True, {}, None),
     (True, {"sms_order_updates": "on", "sms_feedback": "0"}, None),
-    (True, {"sms_order_updates": ["1", "1"]}, None),
-    (True, {"sms_order_updates": "1"}, ("true", "false")),
-    (True, {"sms_feedback": "1"}, ("false", "true")),
-    (True, {"sms_order_updates": "1", "sms_feedback": "1"}, ("true", "true")),
+    (True, {"sms_order_updates": ["2", "2"]}, None),
+    (True, {"sms_order_updates": "2"}, ("true", "false")),
+    (True, {"sms_feedback": "2"}, ("false", "true")),
+    (True, {"sms_order_updates": "2", "sms_feedback": "2"}, ("true", "true")),
 ])
 def test_sms_consent_only_on_explicit_per_order_choices(square_app, enabled, choices, expected):
     assert not square_app.config["SMS_CONSENT_ENABLED"]
@@ -1709,12 +1710,12 @@ def test_sms_consent_only_on_explicit_per_order_choices(square_app, enabled, cho
         inputs = re.findall(rf'<input [^>]*name="{field}"[^>]*>', page)
         assert len(inputs) == int(enabled)
         if enabled:
-            assert 'type="checkbox"' in inputs[0] and 'value="1"' in inputs[0]
+            assert 'type="checkbox"' in inputs[0] and 'value="2"' in inputs[0]
             assert "checked" not in inputs[0] and "required" not in inputs[0]
     if enabled:
         preview = client.get("/sms-opt-in").get_data(as_text=True)
         for phrase in ("Consent is not required", "Message and data rates may apply",
-                       "STOP", "HELP", "Up to 3", 'href="/privacy"', 'href="/sms-terms"'):
+                       "STOP", "HELP", "Up to 4", "new pickup date and time", 'href="/privacy"', 'href="/sms-terms"'):
             assert phrase in page and phrase in preview
     start = len(square_app.square_fixture.requests)
     response = client.post("/checkout", data={
@@ -1734,7 +1735,7 @@ def test_sms_consent_only_on_explicit_per_order_choices(square_app, enabled, cho
         ).timestamp()))
         assert recorded == {
             "sms_order_updates": expected[0], "sms_feedback": expected[1],
-            "sms_consent_version": "1", "sms_consent_source": "web_checkout",
+            "sms_consent_version": "2", "sms_consent_source": "web_checkout",
             "sms_consent_at": "2026-08-04T12:00:00-04:00",
         }
     assert [r.url.path for r in square_app.square_fixture.requests[start:]] == [
@@ -1834,7 +1835,7 @@ def start_gift_card_checkout(app, client, **choices) -> tuple[str, str]:
 def test_gift_card_consent_stays_out_of_receipt_and_recipient():
     app = gift_card_app(gift_amount=3348)
     app.config["SMS_CONSENT_ENABLED"] = True
-    start_gift_card_checkout(app, app.test_client(), sms_order_updates="1")
+    start_gift_card_checkout(app, app.test_client(), sms_order_updates="2")
     order = app.square_fixture.created_order
     assert order["metadata"]["sms_order_updates"] == "true"
     assert order["metadata"]["sms_feedback"] == "false"

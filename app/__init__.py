@@ -31,8 +31,8 @@ from .square import (
 )
 
 
-APP_VERSION = "0.19.8"
-SHARED_ASSET_VERSION = "0.19.8"
+APP_VERSION = "0.19.10"
+SHARED_ASSET_VERSION = "0.19.10"
 
 
 def _csv_setting(
