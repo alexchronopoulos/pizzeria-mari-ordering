@@ -1,0 +1,11 @@
+<label>
+  <span class="field-label">Phone <span class="field-status field-status-required">Required</span></span>
+  {% if preview %}
+    <input type="tel" disabled placeholder="Pickup contact number">
+  {% else %}
+    <input name="phone" type="tel" autocomplete="tel" value="{{ request.form.get('phone', '') }}" required>
+  {% endif %}
+</label>
+{% if preview or config.SMS_CONSENT_ENABLED %}
+  {% include "_sms_consent.html" %}
+{% endif %}

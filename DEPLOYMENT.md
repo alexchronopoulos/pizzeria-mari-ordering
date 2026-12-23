@@ -36,6 +36,30 @@ SPECIAL_SERVICE_CATEGORIES=
 
 Keep `SECRET_KEY` unchanged across deployments. Leave `ORDERING_ENABLED=false` through private Production testing.
 
+### SMS registration (no message delivery)
+
+Leave `SMS_CONSENT_ENABLED=false` or unset in production. Review the privacy
+policy and terms against actual business practices before publishing. The
+following public pages work without a cart, even with ordering paused:
+
+- https://order.pizzeriamari.com/sms-opt-in — preview of the checkout web form, not a signup endpoint
+- https://order.pizzeriamari.com/privacy — Privacy Policy
+- https://order.pizzeriamari.com/sms-terms — SMS Terms of Service
+
+For registration, describe the preview as pre-launch. On a private Square
+sandbox deployment, set `SMS_CONSENT_ENABLED=true` to test the actual checkout.
+Each checkbox is independent, optional and initially clear. Selecting either
+adds both choices, source, timestamp and notice version to private order
+metadata, using the existing pickup contact. The flag does not send texts.
+Keep notice versions in Git and increment `SMS_CONSENT_VERSION` for wording changes.
+
+Before a future SMS launch, verify the metadata and original recipient survive
+payment on both hosted and gift-card orders using the same Square application.
+Never infer permission from a phone number, a previous order, or a draft.
+Missing or unverifiable consent must suppress SMS. Implement and test payment
+verification, number binding, opt-out handling, HELP, duplicate suppression
+and reply forwarding before enabling the program for customers.
+
 `PICKUP_SCHEDULE` is optional. For App Platform, enter raw JSON without shell or
 `.env` quote characters. The complete format and examples are in `README.md`.
 Changing it creates a new deployment; verify the displayed pickup days, times,
@@ -68,7 +92,7 @@ Check health:
 curl --fail --show-error https://order.pizzeriamari.com/health
 ```
 
-It should report version `0.19.6` and `ordering_enabled: false`. The home page should show the Square fallback link.
+It should report version `0.19.7` and `ordering_enabled: false`. The home page should show the Square fallback link.
 
 Then run the Sandbox test matrix and these controlled Production transactions at the unadvertised URL:
 

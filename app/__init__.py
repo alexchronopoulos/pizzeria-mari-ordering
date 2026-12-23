@@ -30,8 +30,8 @@ from .square import (
 )
 
 
-APP_VERSION = "0.19.6"
-SHARED_ASSET_VERSION = "0.19.6"
+APP_VERSION = "0.19.7"
+SHARED_ASSET_VERSION = "0.19.7"
 
 
 def _csv_setting(
@@ -139,6 +139,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         ORDERING_ENABLED=_boolean_setting(
             environment, "ORDERING_ENABLED", "true"
         ),
+        SMS_CONSENT_ENABLED=_boolean_setting(
+            environment, "SMS_CONSENT_ENABLED", "false"
+        ),
         FALLBACK_ORDERING_URL=environment.get(
             "FALLBACK_ORDERING_URL", ""
         ).strip(),
@@ -199,7 +202,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.config[threshold_name] = _positive_integer(
             app.config[threshold_name], threshold_name
         )
-    for boolean_name in ("ORDERING_ENABLED",):
+    for boolean_name in ("ORDERING_ENABLED", "SMS_CONSENT_ENABLED"):
         if not isinstance(app.config[boolean_name], bool):
             raise RuntimeError(f"{boolean_name} must be either true or false.")
     app.config["PICKUP_SCHEDULE"] = parse_pickup_schedule(

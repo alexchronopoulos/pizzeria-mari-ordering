@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}SMS opt-in preview | Pizzeria Mari{% endblock %}
+{% block body %}
+<main class="policy-shell">
+  <span class="eyebrow">Pizzeria Mari · Online ordering</span>
+  <h1>Text options at checkout</h1>
+  <p>Preview only. On the checkout page, enter your pickup phone number and check either, both or neither box before continuing to payment. We ask again for each order.</p>
+  <p>This preview does not collect your number or sign you up.</p>
+  <div class="checkout-form sms-preview">
+    {% with preview=true %}{% include "_checkout_phone.html" %}{% endwith %}
+  </div>
+  <a href="{{ url_for('storefront.index') }}">Return to menu</a>
+</main>
+{% endblock %}

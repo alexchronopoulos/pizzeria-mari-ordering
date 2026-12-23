@@ -37,10 +37,7 @@
           <span class="field-label">Email <span class="field-status field-status-required">Required</span></span>
           <input name="email" type="email" autocomplete="email" value="{{ request.form.get('email', '') }}" required>
         </label>
-        <label>
-          <span class="field-label">Phone <span class="field-status field-status-required">Required</span></span>
-          <input name="phone" type="tel" autocomplete="tel" value="{{ request.form.get('phone', '') }}" required>
-        </label>
+        {% include "_checkout_phone.html" %}
         <label class="remember-contact" for="remember-contact">
           <input id="remember-contact" type="checkbox">
           <span>

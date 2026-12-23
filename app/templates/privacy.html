@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Privacy Policy | Pizzeria Mari{% endblock %}
+{% block body %}
+<main class="policy-shell">
+  <span class="eyebrow">Pizzeria Mari · Online ordering</span>
+  <h1>Privacy Policy</h1>
+  <h2>Online orders</h2>
+  <p>We use your name, email, phone number, order details, notes and pickup time to process your order, send confirmations, arrange pickup and answer questions. Square processes payments and stores order information. We use Resend for email delivery.</p>
+  <p>Our site uses a session cookie to manage your cart and checkout. If you choose “Remember my contact information,” your browser saves your name, email and phone number, not your SMS choices. Uncheck that option to remove the saved contact details.</p>
+  <h2>Text messages and feedback</h2>
+  <p>Providing a phone number does not enroll you in text messages. If you opt in, we record the options you selected, when and how you agreed, and the version of the notice with your order. We use these records to honor your choices and document consent.</p>
+  <p>We do not sell or rent personal information. We do not share mobile numbers with third parties or affiliates for marketing or promotional purposes. SMS opt-in data and consent are not shared with third parties for their own use. Service providers such as Square and Twilio process information on our behalf to record your choices and provide the messaging service.</p>
+  <p>We use your replies to respond to questions and improve service. Feedback is forwarded to our private email inbox and is not posted publicly. Reply STOP to opt out. See our <a href="{{ url_for('storefront.sms_terms') }}">SMS Terms of Service</a>.</p>
+  <h2>Questions about your information?</h2>
+  <p>Contact Pizzeria Mari at <a href="mailto:hello@pizzeriamari.com">hello@pizzeriamari.com</a> or 625 River St, Troy, NY 12180 to ask about, correct or request deletion of your information. We may need to keep certain records for order support, accounting or legal obligations.</p>
+</main>
+{% endblock %}

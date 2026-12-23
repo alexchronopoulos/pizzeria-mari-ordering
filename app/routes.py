@@ -44,6 +44,9 @@ from .square import SquareAPIError, SquareConfigurationError, new_attempt_id
 
 storefront = Blueprint("storefront", __name__)
 
+# Update alongside the wording in _sms_consent.html; ignore stale forms.
+SMS_CONSENT_VERSION = "1"
+
 PLACEMENT_LABELS = {
     "whole": "Whole pie",
     "first_half": "First half",
@@ -640,6 +643,21 @@ def index():
     )
 
 
+@storefront.get("/privacy")
+def privacy():
+    return render_template("privacy.html")
+
+
+@storefront.get("/sms-terms")
+def sms_terms():
+    return render_template("sms_terms.html")
+
+
+@storefront.get("/sms-opt-in")
+def sms_opt_in():
+    return render_template("sms_opt_in.html", sms_version=SMS_CONSENT_VERSION)
+
+
 @storefront.get("/health")
 def health():
     response = jsonify(
@@ -864,6 +882,22 @@ def api_checkout_quote():
     return jsonify(_checkout_totals(pricing, tip_cents, tip_label))
 
 
+def _sms_consent() -> dict[str, str] | None:
+    if not current_app.config["SMS_CONSENT_ENABLED"]:
+        return None
+    updates = request.form.getlist("sms_order_updates") == [SMS_CONSENT_VERSION]
+    feedback = request.form.getlist("sms_feedback") == [SMS_CONSENT_VERSION]
+    if not updates and not feedback:
+        return None
+    return {
+        "sms_order_updates": "true" if updates else "false",
+        "sms_feedback": "true" if feedback else "false",
+        "sms_consent_version": SMS_CONSENT_VERSION,
+        "sms_consent_source": "web_checkout",
+        "sms_consent_at": _now().isoformat(timespec="seconds"),
+    }
+
+
 @storefront.route("/checkout", methods=["GET", "POST"])
 def checkout():
     pending_hosted = _pending_hosted_checkout()
@@ -1000,6 +1034,9 @@ def checkout():
                         "created_at": _now().isoformat(),
                     }
                     hydrated_lines = _hydrated_lines(lines, items_by_id)
+                    consent = _sms_consent()
+                    if consent:
+                        customer["sms_consent"] = consent
                     if payment_method == "gift_card":
                         result = commerce.create_gift_card_checkout(
                             attempt_id=attempt_id,
@@ -1088,6 +1125,7 @@ def checkout():
     date_choices = _date_choices()
     return render_template(
         "checkout.html",
+        sms_version=SMS_CONSENT_VERSION,
         cart=_cart_payload(lines, items_by_id),
         checkout=checkout_totals,
         selected=selected,

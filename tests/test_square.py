@@ -1110,7 +1110,7 @@ def test_page_picker_and_cart_edits_reuse_square_reads(square_app):
 
 def test_production_warmup_keeps_inventory_off_initial_page_load(square_app):
     square_app.square_fixture.inventory_counts["VAR_SIDE"] = 4
-    prepare_app_for_serving(square_app, version="0.19.6")
+    prepare_app_for_serving(square_app, version="0.19.7")
 
     def request_count(path: str) -> int:
         return sum(
@@ -1370,7 +1370,7 @@ def test_square_checkout_redirects_to_hosted_payment_and_confirms_return(square_
     assert handoff.status_code == 200
     assert b"Opening Square" in handoff.data
     assert b'id="square-checkout-link" href="https://sandbox.square.link/u/test-checkout"' in handoff.data
-    assert b"/static/square-redirect.js?v=0.19.6" in handoff.data
+    assert b"/static/square-redirect.js?v=0.19.7" in handoff.data
     assert "form-action 'self'" in handoff.headers["Content-Security-Policy"]
     handoff_javascript = client.get("/static/square-redirect.js").get_data(as_text=True)
     assert "window.location.replace(link.href)" in handoff_javascript
@@ -1669,6 +1669,75 @@ def test_unknown_hosted_payment_status_blocks_a_duplicate_order(
         assert "pending_square_checkout" in browser_session
 
 
+def test_sms_registration_pages_are_public_even_when_paused(square_app):
+    square_app.config["ORDERING_ENABLED"] = False
+    client = square_app.test_client()
+    for path in ("/privacy", "/sms-terms", "/sms-opt-in"):
+        result = client.get(path)
+        assert result.status_code == 200
+        assert b"hello@pizzeriamari.com" in result.data
+        assert b"STOP" in result.data
+        assert b"<form" not in result.data
+        assert client.post(path).status_code == 405
+    assert b"Preview only" in result.data
+    assert b'type="tel" disabled' in result.data
+    assert not square_app.square_fixture.requests
+
+
+@pytest.mark.parametrize(("enabled", "choices", "expected"), [
+    (False, {"sms_order_updates": "1", "sms_feedback": "1"}, None),
+    (True, {}, None),
+    (True, {"sms_order_updates": "on", "sms_feedback": "0"}, None),
+    (True, {"sms_order_updates": ["1", "1"]}, None),
+    (True, {"sms_order_updates": "1"}, ("true", "false")),
+    (True, {"sms_feedback": "1"}, ("false", "true")),
+    (True, {"sms_order_updates": "1", "sms_feedback": "1"}, ("true", "true")),
+])
+def test_sms_consent_only_on_explicit_per_order_choices(square_app, enabled, choices, expected):
+    assert not square_app.config["SMS_CONSENT_ENABLED"]
+    square_app.config["SMS_CONSENT_ENABLED"] = enabled
+    client = square_app.test_client()
+    token = csrf(client)
+    assert client.post(
+        "/api/cart",
+        json={"item_id": "VAR_PLAIN", "quantity": 1},
+        headers={"X-CSRF-Token": token},
+    ).status_code == 201
+    page = client.get("/checkout").get_data(as_text=True)
+    for field in ("sms_order_updates", "sms_feedback"):
+        inputs = re.findall(rf'<input [^>]*name="{field}"[^>]*>', page)
+        assert len(inputs) == int(enabled)
+        if enabled:
+            assert 'type="checkbox"' in inputs[0] and 'value="1"' in inputs[0]
+            assert "checked" not in inputs[0] and "required" not in inputs[0]
+    if enabled:
+        preview = client.get("/sms-opt-in").get_data(as_text=True)
+        for phrase in ("Consent is not required", "Message and data rates may apply",
+                       "STOP", "HELP", "Up to 3", 'href="/privacy"', 'href="/sms-terms"'):
+            assert phrase in page and phrase in preview
+    start = len(square_app.square_fixture.requests)
+    response = client.post("/checkout", data={
+        "csrf_token": token, "verification_total_cents": "2808", "first_name": "Alex",
+        "last_name": "Customer", "email": "alex@example.com", "phone": "5185550100",
+        "sms_consent_at": "spoofed", **choices,
+    })
+    assert response.status_code == 303
+    order = square_app.square_fixture.created_order
+    if expected is None:
+        assert "metadata" not in order
+    else:
+        assert order["metadata"] == {
+            "sms_order_updates": expected[0], "sms_feedback": expected[1],
+            "sms_consent_version": "1", "sms_consent_source": "web_checkout",
+            "sms_consent_at": "2026-08-04T12:00:00-04:00",
+        }
+    assert [r.url.path for r in square_app.square_fixture.requests[start:]] == [
+        "/v2/orders/calculate", "/v2/online-checkout/payment-links",
+    ]
+    with client.session_transaction() as state:
+        assert "sms_" not in str(dict(state))
+
+
 def test_hosted_checkout_accepts_a_remembered_e164_us_phone(square_app):
     client = square_app.test_client()
     token = csrf(client)
@@ -1702,7 +1771,7 @@ def test_hosted_checkout_accepts_a_remembered_e164_us_phone(square_app):
     assert b"https://sandbox.square.link/u/test-checkout" in handoff.data
 
 
-def start_gift_card_checkout(app, client) -> tuple[str, str]:
+def start_gift_card_checkout(app, client, **choices) -> tuple[str, str]:
     token = csrf(client)
     addition_id = (
         app.extensions["menu_provider"]
@@ -1735,6 +1804,7 @@ def start_gift_card_checkout(app, client) -> tuple[str, str]:
             "csrf_token": token,
             "verification_total_cents": "3348",
             "payment_method": "gift_card",
+            **choices,
             "first_name": "Alex",
             "last_name": "Customer",
             "email": "alex@example.com",
@@ -1753,6 +1823,16 @@ def start_gift_card_checkout(app, client) -> tuple[str, str]:
         f"/checkout/gift-card?attempt={attempt_id}"
     )
     return token, attempt_id
+
+
+def test_gift_card_consent_stays_out_of_receipt_and_recipient():
+    app = gift_card_app(gift_amount=3348)
+    app.config["SMS_CONSENT_ENABLED"] = True
+    start_gift_card_checkout(app, app.test_client(), sms_order_updates="1")
+    order = app.square_fixture.created_order
+    assert order["metadata"]["sms_order_updates"] == "true"
+    assert order["metadata"]["sms_feedback"] == "false"
+    assert "sms_" not in str(order["line_items"]) + str(order["fulfillments"])
 
 
 def test_gift_card_checkout_loads_square_fields_with_restricted_csp():
