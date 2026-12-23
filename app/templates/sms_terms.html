@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}SMS Terms of Service | Pizzeria Mari{% endblock %}
+{% block body %}
+<main class="policy-shell">
+  <span class="eyebrow">Pizzeria Mari · Online ordering</span>
+  <h1>SMS Terms of Service</h1>
+  <p>When text updates are available, you can choose them at checkout for a single pickup order. We require a phone number for pickup, but consent to texts is never a condition of purchase.</p>
+  <h2>What we'll send</h2>
+  <ul>
+    <li><strong>Order updates:</strong> up to two texts, one confirming payment with a pickup change link when eligible, and one when your order is ready.</li>
+    <li><strong>Private feedback:</strong> one optional request about an hour after pickup. Reply by text to share feedback with our team. Replies go to our inbox and are not monitored in real time.</li>
+  </ul>
+  <p>Choose either option, both or neither. If you select both, expect up to 3 messages per order. Message and data rates may apply. We do not send promotional texts through this program.</p>
+  <h2>Stop messages or get help</h2>
+  <p>Reply <strong>STOP</strong> to opt out of all Pizzeria Mari texts from this number. You may receive one confirmation. This does not cancel your order. To resume after opting out, reply <strong>START</strong> and select your preferences on your next order.</p>
+  <p>Reply <strong>HELP</strong> for help or email <a href="mailto:hello@pizzeriamari.com">hello@pizzeriamari.com</a>. Carriers are not liable for delayed or undelivered messages. Check your order confirmation for your scheduled pickup time.</p>
+  <p>See our <a href="{{ url_for('storefront.privacy') }}">Privacy Policy</a> and <a href="{{ url_for('storefront.sms_opt_in') }}">checkout opt-in preview</a>.</p>
+</main>
+{% endblock %}

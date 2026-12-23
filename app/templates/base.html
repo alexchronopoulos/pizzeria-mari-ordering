@@ -22,6 +22,10 @@
     </header>
     {% block body %}{% endblock %}
     <footer class="site-footer" aria-label="Pizzeria Mari links">
+      <nav class="sms-links" aria-label="Policies">
+        <a href="{{ url_for('storefront.privacy') }}">Privacy Policy</a>
+        <a href="{{ url_for('storefront.sms_terms') }}">SMS Terms of Service</a>
+      </nav>
       <a href="https://www.instagram.com/pizzeria_mari/" aria-label="Pizzeria Mari on Instagram" title="Instagram">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <rect x="3" y="3" width="18" height="18" rx="5"></rect>

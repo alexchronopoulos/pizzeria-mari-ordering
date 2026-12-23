@@ -1285,6 +1285,9 @@ class SquareCommerce:
             }
             if customer.get("phone"):
                 recipient["phone_number"] = customer["phone"]
+                if customer.get("sms_consent"):
+                    # Keep the phone in the fulfillment, never in private metadata.
+                    order["metadata"] = customer["sms_consent"]
             pickup_details = {
                 "recipient": recipient,
                 "schedule_type": "SCHEDULED",

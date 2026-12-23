@@ -1,0 +1,16 @@
+<div class="sms-consent" role="group" aria-labelledby="sms-label" aria-describedby="sms-details">
+  <strong id="sms-label">Pizzeria Mari texts <span class="field-status">Optional</span></strong>
+  <label class="remember-contact">
+    <input type="checkbox" name="sms_order_updates" value="{{ sms_version }}" autocomplete="off" aria-describedby="sms-details">
+    <span>Text me my order confirmation and let me know when my order is ready.</span>
+  </label>
+  <label class="remember-contact">
+    <input type="checkbox" name="sms_feedback" value="{{ sms_version }}" autocomplete="off" aria-describedby="sms-details">
+    <span>Text me once after pickup to ask for private feedback.</span>
+  </label>
+  <p id="sms-details">Consent is not required to order. Up to 3 messages per order if you select both options. Message and data rates may apply. Reply STOP to opt out or HELP for help.</p>
+  <div class="sms-links">
+    <a href="{{ url_for('storefront.sms_terms') }}" target="_blank" rel="noopener">SMS Terms of Service</a>
+    <a href="{{ url_for('storefront.privacy') }}" target="_blank" rel="noopener">Privacy Policy</a>
+  </div>
+</div>
