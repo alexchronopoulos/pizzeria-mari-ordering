@@ -1,4 +1,4 @@
-"""One same-day pickup change from a signed Pizzeria Mari email."""
+"""One pickup date/time change from a signed Pizzeria Mari email."""
 
 from __future__ import annotations
 
@@ -7,14 +7,23 @@ import json
 import logging
 import uuid
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import date, datetime
 
 from flask import Blueprint, current_app, render_template, request
 from itsdangerous import BadData, URLSafeSerializer, URLSafeTimedSerializer
 from werkzeug.exceptions import BadRequest
 
+from .confirmations import notify_pickup_change
 from .operations import log_event
-from .routes import _csrf_token, _date_choices, _menu, _now, _require_csrf, _slots
+from .routes import (
+    _csrf_token,
+    _date_choices,
+    _item_pickup_availability_error,
+    _menu,
+    _now,
+    _require_csrf,
+    _slots,
+)
 from .square import CHECKOUT_REFERENCE_PREFIX, SquareAPIError, SquareConfigurationError
 
 pickup_time = Blueprint("pickup_time", __name__, url_prefix="/pickup")
@@ -123,7 +132,8 @@ def _decode(token, zone):
     order_id, when, fingerprint = _signer().loads(token)
     at = datetime.fromisoformat(when).astimezone(zone)
     _check(_early(at), CUTOFF)
-    _check(at.date().isoformat() in {d["iso"] for d in _date_choices()})
+    # A new closure can remove the original day from the menu. It must
+    # still be possible to move out of it, but never into a closed day.
     return order_id, at, fingerprint
 
 
@@ -156,17 +166,42 @@ def _paid_pickup(commerce, order_id, fingerprint, at, menu):
     payments = verified_payments(commerce, order)
     _check(len(payments) == 1 and _fingerprint(order, payments) == fingerprint, CHANGED)
     pizzas = 0
-    known = {item.catalog_object_id for item in menu.items}
+    items = menu.items_by_id
+    purchased = {}
     pizza_ids = menu.pizza_catalog_object_ids
     _check(order["line_items"] and pizza_ids)
     for line in order["line_items"]:
         item = line["catalog_object_id"]
-        _check(item and (item in known or item in pizza_ids))
+        _check(item and item in items)
+        purchased[item] = items[item]
         qty = int(line["quantity"])
         _check(qty > 0 and str(qty) == line["quantity"])
         if item in pizza_ids:
             pizzas += qty
-    return uid, order["version"], pizzas
+    return uid, order, pizzas, purchased.values()
+
+
+def _options(original, menu, counts, pizzas, items):
+    """Use the storefront's service calendar, paid items and a single counts snapshot."""
+    choices = {}
+    for day in _date_choices():
+        # These items have already been purchased. Enforce date rules for
+        # every line without requiring a second unit of inventory.
+        if any(_item_pickup_availability_error(item, day["iso"]) for item in items):
+            continue
+        slots = _slots(
+            date.fromisoformat(day["iso"]), menu, counts, required_pizzas=max(1, pizzas)
+        )
+        times = {
+            slot["iso"]: slot["time"]
+            for slot in slots
+            if slot["available"]
+            and slot["iso"] != original.isoformat()
+            and _early(datetime.fromisoformat(slot["iso"]))
+        }
+        if times:
+            choices[day["iso"]] = {"label": day["long"], "times": times}
+    return choices
 
 
 def _write(commerce, order_id, uid, version, target, key):
@@ -232,29 +267,30 @@ def change():
         # One threaded Gunicorn worker. Serialize final reads through the PUT.
         lock = current_app.extensions["pickup_time_lock"]
         with lock if confirming else nullcontext():
-            menu = _menu()
+            # Check for catalog rule changes made while the customer was
+            # reviewing, even if the storefront's menu cache is still warm.
+            menu = (
+                current_app.extensions["menu_provider"].fresh_snapshot()
+                if confirming
+                else _menu()
+            )
             # Always bypass the storefront's five-second capacity cache.
             counts = commerce._fetch_pizza_counts(
                 variation_ids=menu.pizza_catalog_object_ids, now=_now(), for_move=True
             )
-            uid, version, pizzas = _paid_pickup(
+            uid, order, pizzas, items = _paid_pickup(
                 commerce, order_id, fingerprint, original, menu
             )
+            version = order["version"]
             _check(_early(original), CUTOFF)
-            slots = _slots(
-                original.date(), menu, counts, required_pizzas=max(1, pizzas)
-            )
-            choices = {
-                slot["iso"]: slot["time"]
-                for slot in slots
-                if slot["available"]
-                and slot["iso"] != original.isoformat()
-                and _early(datetime.fromisoformat(slot["iso"]))
-            }
+            choices = _options(original, menu, counts, pizzas, items)
             if not confirming and "target" not in request.form:
                 return _page(token=token, original=original, choices=choices)
             choice = review["target"] if confirming else request.form["target"]
-            _check(choice in choices, FULL)
+            day = choice[:10]
+            _check(day in choices and choice in choices[day]["times"], FULL)
+            if not confirming:
+                _check(request.form.get("day", day) == day, FULL)
             target = datetime.fromisoformat(choice)
             expected = {
                 "token": token,
@@ -287,7 +323,8 @@ def change():
                 square_order_id=order_id,
                 pickup_at=choice,
             )
-            return _page(success=True, original=original, target=target)
+        queued = notify_pickup_change(order, original, target, key)
+        return _page(success=True, original=original, target=target, queued=queued)
     except (BadData, BadRequest):
         return _page(
             error="Invalid or expired link or review. Reopen the link in your confirmation email."

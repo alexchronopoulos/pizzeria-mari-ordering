@@ -68,7 +68,7 @@ Check health:
 curl --fail --show-error https://order.pizzeriamari.com/health
 ```
 
-It should report version `0.19.4` and `ordering_enabled: false`. The home page should show the Square fallback link.
+It should report version `0.19.5` and `ordering_enabled: false`. The home page should show the Square fallback link.
 
 Then run the Sandbox test matrix and these controlled Production transactions at the unadvertised URL:
 
@@ -117,13 +117,14 @@ SQUARE_WEBHOOK_SIGNATURE_KEY=replace-with-signature-key
 4. Only orders with a matching Square pickup recipient qualify during this
    pilot. No mail is redirected. Even Sandbox sends real email if configured!
    Use your address for a paid hosted checkout with two available times more
-   than 45 minutes away. Square test notifications alone cannot generate a
+   than 45 minutes away on different dates. Square test notifications alone cannot generate a
    real confirmation. Check the normal checkout and Square receipt, one
    custom email, then open the button on another device. Review without
    submitting; verify nothing moved. Confirm once, check the new fulfillment
    in Square, Service Dashboard and both storefront slot counts, and verify
-   the link can't move it again. The original receipt, line-item note and
-   email retain the original time. Save the new time shown on screen.
+   the link can't move it again. Check the cream logo in both messages and
+   the new date and time in the “Pickup updated” email (no new edit link).
+   The original receipt, line-item note and email retain the original time.
 5. Clear `CONFIRMATION_ONLY_TO` and redeploy only when ready for all customers.
    To stop new emails set `CONFIRMATION_EMAILS_ENABLED=false`. To disable
    changes (including existing links), set `PICKUP_TIME_CHANGES_ENABLED=false`.
@@ -135,13 +136,21 @@ SQUARE_WEBHOOK_SIGNATURE_KEY=replace-with-signature-key
   location qualify. Gift-card, split, prepared and closed orders get no edit
   button. A link is a private bearer credential. Only an open, single-payment
   hosted order with a proposed or reserved pickup can move. Both times must
-  be over 45 minutes away. A review expires after 10 minutes. The final
+  be over 45 minutes away. Each destination must be open within the current
+  ordering window, fit the whole order, and meet the Days_Available, To_Date
+  and special-service rules for every item. The capacity lookup covers both
+  booking windows so a moved order doesn't age out before pickup.
+  A review expires after 10 minutes. The final
   versioned update changes only the fulfillment timestamp. If Square's answer
   is uncertain, verify in Square before changing anything else.
 - Keep one instance and one threaded worker. Moves are serialized in process,
   with fresh Square order search and capacity checks. Square cannot atomically
   reserve capacity across orders; a concurrent payment or delayed Square sync
   can still race a move. Check slot counts during the pilot.
+- A successful self-service change starts a separate background email using
+  the same Resend settings, pilot filter and email switch. No additional
+  webhook is needed. A failed send never reverses the new pickup. If workers
+  are full the update email is skipped and logged as `pickup_email_not_queued`.
 - Delivery is best effort, not a durable queue. Square can retry busy (503)
   webhooks. Accepted events run in up to two background threads with three
   attempts for transient errors. A restart after acknowledgment or prolonged

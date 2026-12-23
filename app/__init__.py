@@ -30,8 +30,8 @@ from .square import (
 )
 
 
-APP_VERSION = "0.19.4"
-SHARED_ASSET_VERSION = "0.19.4"
+APP_VERSION = "0.19.5"
+SHARED_ASSET_VERSION = "0.19.5"
 
 
 def _csv_setting(
@@ -360,6 +360,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             client=client,
             location_id=app.config["SQUARE_LOCATION_ID"],
             timezone_name=app.config["TIMEZONE"],
+            advance_days=app.config["ADVANCE_DAYS"],
         )
         app.extensions["square_commerce"] = commerce
 

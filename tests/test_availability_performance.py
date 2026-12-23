@@ -139,6 +139,31 @@ def test_payment_fallback_preserves_square_order_sequence():
     ]
 
 
+def test_order_and_payment_remain_visible_after_two_full_booking_windows():
+    zone = ZoneInfo("America/New_York")
+    created = datetime(2026, 8, 6, 0, 1, tzinfo=zone)
+    pickup = datetime(2026, 8, 20, 19, tzinfo=zone)
+
+    class MovedOrder:
+        def search_orders(self, *, location_id, created_after):
+            assert created_after <= created
+            return [{
+                "id": "moved", "state": "OPEN", "reference_id": "PMOC-moved",
+                "tenders": [{"payment_id": "payment"}],
+                "fulfillments": [{"type": "PICKUP", "pickup_details": {"pickup_at": pickup.isoformat()}}],
+                "line_items": [{"catalog_object_id": "PIZZA", "quantity": "2"}],
+            }]
+
+        def list_payments(self, *, location_id, created_after):
+            assert created_after <= created
+            return [{"id": "payment", "status": "COMPLETED"}]
+
+    commerce = SquareCommerce(client=MovedOrder(), location_id="LOCATION", timezone_name=zone.key)
+    assert commerce.pizza_counts_by_slot(
+        variation_ids={"PIZZA"}, now=pickup.replace(hour=17)
+    ) == {pickup.isoformat(): 2}
+
+
 def test_preloaded_pickup_dates_do_not_refresh_immediately():
     javascript = open("app/static/app.js", encoding="utf-8").read()
 

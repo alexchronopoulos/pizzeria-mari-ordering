@@ -6,7 +6,7 @@ import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -18,12 +18,14 @@ from app import create_app
 NY = ZoneInfo("America/New_York")
 AT = datetime(2026, 8, 6, 16, tzinfo=NY)
 TARGET = "2026-08-06T17:00:00-04:00"
+FRIDAY = "2026-08-07T17:00:00-04:00"
 
 
 class PickupSquare(SquareFixture):
     def __init__(self):
         super().__init__()
         self.writes = []
+        self.target = TARGET
         self.failure = None
         self.emails = []
         self.sent = threading.Event()
@@ -55,7 +57,7 @@ class PickupSquare(SquareFixture):
             assert body["order"] == {
                 "version": order["version"],
                 "fulfillments": [
-                    {"uid": "pickup", "pickup_details": {"pickup_at": TARGET}}
+                    {"uid": "pickup", "pickup_details": {"pickup_at": self.target}}
                 ],
             }
             if self.failure == "conflict":
@@ -63,7 +65,7 @@ class PickupSquare(SquareFixture):
             if self.failure != "ignored":
                 order["version"] += 1
                 order["fulfillments"][0]["pickup_details"]["pickup_at"] = (
-                    "2026-08-06T21:00:00Z"
+                    datetime.fromisoformat(self.target).astimezone(UTC).isoformat()
                 )
             if self.failure == "lost":
                 raise httpx.ReadTimeout("lost response")
@@ -172,7 +174,11 @@ def open_link(app, square):
     assert email["to"] == ["alex@example.com"]
     assert email["reply_to"] == "hello@pizzeriamari.com"
     assert "Plain &amp; &lt;Basil&gt;" in email["html"]
-    assert "4:00 PM" in email["text"] and "$33.48" in email["text"]
+    raw = square.created_order["fulfillments"][0]["pickup_details"]["pickup_at"]
+    expected = (
+        datetime.fromisoformat(raw).astimezone(NY).strftime("%A, %B %-d at %-I:%M %p")
+    )
+    assert expected in email["text"] and "$33.48" in email["text"]
     link = re.search(
         r'href="(https://orders.example.test/pickup#[^"]+)"', email["html"]
     )[1]
@@ -196,10 +202,14 @@ def shop():
     return client, square, fields
 
 
-def review(shop):
+def review(shop, target=TARGET):
     client, square, fields = shop
-    page = client.post("/pickup", data={**fields, "target": TARGET})
-    assert page.status_code == 200 and "Confirm new pickup time" in page.text
+    square.target = target
+    page = client.post("/pickup", data={**fields, "day": target[:10], "target": target})
+    assert page.status_code == 200 and "Confirm new pickup" in page.text
+    assert (
+        datetime.fromisoformat(target).strftime("%A, %B %-d at %-I:%M %p") in page.text
+    )
     assert not square.writes
     return {
         **fields,
@@ -218,12 +228,14 @@ def test_time_only_and_capacity_refresh(shop):
     client, square, fields = shop
     assert counts(client) == {AT.isoformat(): 2}
     page = client.post("/pickup", data=fields)
-    assert TARGET in page.text and AT.isoformat() not in page.text
+    assert (
+        TARGET in page.text and FRIDAY in page.text and AT.isoformat() not in page.text
+    )
     assert "Alex Customer" not in page.text and "alex@" not in page.text
     assert not square.writes
     data = review(shop)
     result = client.post("/pickup", data=data)
-    assert result.status_code == 200 and "Pickup time changed" in result.text
+    assert result.status_code == 200 and "Pickup updated" in result.text
     assert "5:00 PM" in result.text and "4:00 PM" in result.text
     assert counts(client) == {TARGET: 2}
     for form in (data, fields):
@@ -241,7 +253,7 @@ def test_late_checkout_return_shows_updated_pickup(shop):
         attempt = session["pending_square_checkout"]["attempt_id"]
     page = square.browser.get("/checkout/complete?attempt=" + attempt)
     assert page.status_code == 200 and "5:00 PM" in page.text
-    assert len(square.emails) == 1
+    assert "Order confirmed" in page.text
 
 
 def test_no_link_for_close_pickups():
@@ -369,9 +381,15 @@ def test_recheck_before_writing(shop, problem):
 
 @pytest.mark.parametrize(
     "target",
-    ["2026-08-07T17:00:00-04:00", AT.isoformat(), "2026-08-06T21:00:00-04:00", "bad"],
+    [
+        "2026-08-14T17:00:00-04:00",
+        "2026-08-10T17:00:00-04:00",
+        AT.isoformat(),
+        "2026-08-06T21:00:00-04:00",
+        "bad",
+    ],
 )
-def test_reject_other_days_and_invalid_times(shop, target):
+def test_reject_closed_or_out_of_window_days_and_invalid_times(shop, target):
     client, square, fields = shop
     result = client.post("/pickup", data={**fields, "target": target})
     assert result.status_code == 409 and not square.writes
@@ -387,7 +405,9 @@ def test_new_time_cutoff_and_overrides(shop):
     page = client.post("/pickup", data=fields)
     early = "2026-08-06T15:00:00-04:00"
     assert (
-        early not in page.text and "3:15 PM" in page.text and "3:45 PM" not in page.text
+        early not in page.text
+        and "2026-08-06T15:15:00-04:00" in page.text
+        and "2026-08-06T15:45:00-04:00" not in page.text
     )
     assert client.post("/pickup", data={**fields, "target": early}).status_code == 409
     assert not square.writes
@@ -399,7 +419,8 @@ def test_unconfirmed_update(shop, failure):
     data = review(shop)
     square.failure = failure
     result = client.post("/pickup", data=data)
-    assert result.status_code == 502 and "Pickup time changed" not in result.text
+    assert result.status_code == 502 and "Pickup updated" not in result.text
+    assert len(square.emails) == 1
     assert "before trying again" in result.text
     assert len(square.writes) == 1
     if failure == "lost":
@@ -420,3 +441,161 @@ def test_duplicate_submissions(shop):
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(confirm, range(2))) == [200, 409]
     assert len(square.writes) == 1
+    drain(client.application)
+    assert len(square.emails) == 2
+
+
+def drain(app):
+    slots = app.extensions["confirmation_workers"]
+    assert slots.acquire(timeout=3)
+    assert slots.acquire(timeout=3)
+    slots.release()
+    slots.release()
+
+
+def test_change_day_and_send_replacement(shop):
+    client, square, fields = shop
+    data = review(shop, FRIDAY)
+    assert len(square.emails) == 1
+    assert counts(client) == {AT.isoformat(): 2}
+    page = client.post("/pickup", data=data)
+    assert page.status_code == 200 and "Pickup updated" in page.text
+    assert "Friday, August 7 at 5:00 PM" in page.text
+    assert counts(client) == {FRIDAY: 2}
+    assert client.post("/pickup", data=fields).status_code == 409
+    drain(client.application)
+    first, changed = square.emails
+    assert changed.headers["idempotency-key"] != first.headers["idempotency-key"]
+    assert changed.headers["idempotency-key"].startswith("mari-pickup/")
+    for req in (first, changed):
+        email = json.loads(req.content)
+        assert email["to"] == ["alex@example.com"]
+        assert "All pickup times are local" not in email["html"]
+        assert 'src="cid:mari-logo"' in email["html"]
+        (attachment,) = email["attachments"]
+        assert attachment["content_id"] == "mari-logo"
+        with client.application.open_resource(
+            "static/images/pizzeria-mari-logo-cream.png"
+        ) as logo:
+            assert base64.b64decode(attachment["content"]) == logo.read()
+    assert "Pickup updated" in email["subject"]
+    for part in ("html", "text"):
+        assert "Friday, August 7 at 5:00 PM" in email[part]
+        assert "Thursday, August 6 at 4:00 PM" in email[part]
+        assert "/pickup#" not in email[part]
+
+
+@pytest.mark.parametrize("reason", ["closure", "restriction", "special", "capacity"])
+def test_destination_revalidated_after_review(shop, reason):
+    client, square, _ = shop
+    data = review(shop, FRIDAY)
+    app = client.application
+    if reason == "closure":
+        app.config["PICKUP_SCHEDULE"] = {"2026-08-07": ()}
+    if reason == "restriction":
+        square.day_availability["ITEM_PLAIN"] = ("Thursday",)
+    if reason == "special":
+        app.config.update(
+            SPECIAL_SERVICE_DATES={datetime.fromisoformat(FRIDAY).date()},
+            SPECIAL_SERVICE_CATEGORIES=("Pizza Friends",),
+        )
+    if reason == "capacity":
+        square.orders.append(
+            {
+                "state": "OPEN",
+                "id": "other",
+                "line_items": [{"catalog_object_id": "VAR_PLAIN", "quantity": "2"}],
+                "fulfillments": [
+                    {"type": "PICKUP", "pickup_details": {"pickup_at": FRIDAY}}
+                ],
+            }
+        )
+    assert client.post("/pickup", data=data).status_code == 409
+    drain(app)
+    assert not square.writes and len(square.emails) == 1
+
+
+def test_date_options_check_every_line_and_same_hour_on_different_dates():
+    app, square, _ = setup()
+    square.created_order["line_items"].append(
+        {"catalog_object_id": "VAR_DESSERT", "quantity": "1"}
+    )
+    square.day_availability["ITEM_DESSERT"] = ("Thursday", "Saturday")
+    app.extensions["menu_provider"]._cached = None
+    client, fields = open_link(app, square)
+    page = client.post("/pickup", data=fields)
+    assert 'value="2026-08-07"' not in page.text
+    assert 'value="2026-08-08"' in page.text
+    assert "2026-08-08T16:00:00-04:00" in page.text
+    assert client.post("/pickup", data={**fields, "target": FRIDAY}).status_code == 409
+    assert not square.writes
+
+
+def test_to_date_is_inclusive_and_blocks_later_pickup(shop, monkeypatch):
+    client, square, fields = shop
+    catalog = square._catalog_objects
+
+    def with_end_date():
+        objects = catalog()
+        pizza = next(obj for obj in objects if obj["id"] == "ITEM_PLAIN")
+        pizza["custom_attribute_values"] = {"To_Date": {"string_value": "2026-08-07"}}
+        return objects
+
+    monkeypatch.setattr(square, "_catalog_objects", with_end_date)
+    client.application.extensions["menu_provider"]._cached = None
+    page = client.post("/pickup", data=fields)
+    assert FRIDAY in page.text and "2026-08-08T16:00" not in page.text
+    invalid = {**fields, "target": "2026-08-08T16:00:00-04:00"}
+    assert client.post("/pickup", data=invalid).status_code == 409
+    assert not square.writes
+
+
+def test_move_earlier_from_closed_date_to_custom_day():
+    app, square, _ = setup()
+    square.created_order["fulfillments"][0]["pickup_details"]["pickup_at"] = FRIDAY
+    app.config["PICKUP_SCHEDULE"] = {
+        "2026-08-07": (),
+        "2026-08-06": (("17:00", "17:00", 2),),
+    }
+    client, fields = open_link(app, square)
+    page = client.post("/pickup", data=fields)
+    assert FRIDAY not in page.text and TARGET in page.text
+    data = review((client, square, fields))
+    assert client.post("/pickup", data=data).status_code == 200
+    assert counts(client) == {TARGET: 2}
+
+
+@pytest.mark.parametrize("reason", ["disabled", "pilot", "busy", "timeout", "startup"])
+def test_email_failure_or_filter_never_invalidates_move(shop, reason, monkeypatch):
+    client, square, _ = shop
+    app = client.application
+    drain(app)
+    attempts = []
+
+    def fail(request):
+        attempts.append(request.headers["idempotency-key"])
+        raise httpx.ReadTimeout("unreachable")
+
+    monkeypatch.setattr("app.confirmations.sleep", lambda seconds: None)
+    app.config["RESEND_HTTP_TRANSPORT"] = httpx.MockTransport(fail)
+    if reason == "disabled":
+        app.config["CONFIRMATION_EMAILS_ENABLED"] = False
+    if reason == "pilot":
+        app.config["CONFIRMATION_ONLY_TO"] = "other@example.com"
+    if reason == "busy":
+        app.extensions["confirmation_workers"] = threading.BoundedSemaphore(0)
+    if reason == "startup":
+
+        def broken(*args):
+            raise RuntimeError("unavailable")
+
+        monkeypatch.setattr("app.confirmations._start", broken)
+    page = client.post("/pickup", data=review(shop, FRIDAY))
+    assert page.status_code == 200 and "Pickup updated" in page.text
+    assert counts(client) == {FRIDAY: 2} and len(square.writes) == 1
+    if reason != "busy":
+        drain(app)
+    if reason == "timeout":
+        assert len(attempts) == 3 and len(set(attempts)) == 1
+    else:
+        assert not attempts and "We’re sending" not in page.text
