@@ -79,7 +79,8 @@ def test_stale_menu_returns_immediately_and_refreshes_in_background():
     wrapper = StaleWhileRevalidateMenuProvider(
         provider, Flask(__name__).logger
     )
-    provider._cached_at = 0.0
+    # Expire the warmed snapshot regardless of the runner's uptime.
+    provider._cached_at -= provider.cache_seconds + 1
 
     returned = wrapper.snapshot()
     deadline = time.monotonic() + 1.0

@@ -914,7 +914,8 @@ def test_square_inventory_ignores_legacy_count_when_tracking_is_disabled(
     )
 
     fixture.unflagged_inventory_ids.add("VAR_DRINK")
-    provider._cached_at = 0.0
+    # A newly booted CI runner's monotonic clock can still be below the TTL.
+    provider._cached_at -= provider.cache_seconds + 1
 
     response = square_app.test_client().get("/")
     item = provider.snapshot().items_by_id["VAR_DRINK"]
@@ -1051,7 +1052,7 @@ def test_square_inventory_failure_keeps_the_last_good_counts(square_app):
     assert first.items_by_id["VAR_DESSERT"].stock_count == 3
 
     square_app.square_fixture.inventory_error = True
-    provider._cached_at = 0.0
+    provider._cached_at -= provider.cache_seconds + 1
     refreshed = provider.snapshot()
 
     assert refreshed.items_by_id["VAR_DESSERT"].stock_count == 3
