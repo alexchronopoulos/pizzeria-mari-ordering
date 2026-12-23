@@ -77,7 +77,7 @@ class PickupSquare(SquareFixture):
         return super().__call__(request)
 
 
-def setup(enabled=True, **overrides):
+def setup(enabled=True, *, choices=None, **overrides):
     square = PickupSquare()
 
     def resend(request):
@@ -124,6 +124,7 @@ def setup(enabled=True, **overrides):
             "email": "alex@example.com",
             "phone": "5185550100",
             "notes": "Allergy",
+            **(choices or {}),
         },
     )
     assert response.status_code == 303

@@ -2,7 +2,7 @@
 
 A simple Flask ordering portal that uses Square as its business-data system of record while enforcing Pizzeria Mari's cart and pickup-slot rules.
 
-## Current v0.19.7 capabilities
+## Current v0.19.8 capabilities
 
 - Orders through seven days in advance with configurable 15-minute pickup times.
 - Recurring weekday and one-date pickup schedules with a separate pizza capacity for each time range.
@@ -16,7 +16,7 @@ A simple Flask ordering portal that uses Square as its business-data system of r
 - Quantity controls on the menu and checkout, with preventative limit feedback.
 - Item-dialog errors, including pickup-slot capacity warnings, stay directly above the fixed add button so they are immediately visible without scrolling.
 - Checkout collects required first name, last name, email, and phone fields with optional order notes.
-- SMS registration pages at `/privacy`, `/sms-terms` and `/sms-opt-in`. Checkout SMS choices are off by default. This version does not send or receive texts.
+- Optional Square webhook SMS, with independent consent for updates and private feedback. Off by default; see DEPLOYMENT.md for the pilot and `/privacy`, `/sms-terms`, `/sms-opt-in` for notices.
 - Buyers can opt to remember those four contact fields in their current browser for faster future checkout; the data is never stored by the server.
 - Square Catalog categories, items, variations, descriptions, prices, images, sold-out state, and modifier lists.
 - Optional `Days_Available` multi-select Item attribute from Square. Restricted items remain visible every day, show a clear pickup-day warning, and cannot be added or checked out for an unconfigured day. Items without the attribute remain unrestricted, and the attribute is loaded in the existing catalog request.

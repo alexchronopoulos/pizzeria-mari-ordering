@@ -17,6 +17,7 @@ from .menu import StaticMenuProvider
 from .operations import configure_structured_logging
 from .pickup_time import pickup_time as pickup_time_routes
 from .routes import storefront
+from .sms import configure_sms
 from .scheduling import parse_pickup_schedule
 from .special_service import (
     parse_special_service_categories,
@@ -30,8 +31,8 @@ from .square import (
 )
 
 
-APP_VERSION = "0.19.7"
-SHARED_ASSET_VERSION = "0.19.7"
+APP_VERSION = "0.19.8"
+SHARED_ASSET_VERSION = "0.19.8"
 
 
 def _csv_setting(
@@ -191,6 +192,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         ),
     )
 
+    configure_sms(app, environment)
     if test_config:
         app.config.update(test_config)
 

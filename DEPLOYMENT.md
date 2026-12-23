@@ -36,7 +36,7 @@ SPECIAL_SERVICE_CATEGORIES=
 
 Keep `SECRET_KEY` unchanged across deployments. Leave `ORDERING_ENABLED=false` through private Production testing.
 
-### SMS registration (no message delivery)
+### Optional SMS: Square events only
 
 Leave `SMS_CONSENT_ENABLED=false` or unset in production. Review the privacy
 policy and terms against actual business practices before publishing. The
@@ -53,12 +53,49 @@ adds both choices, source, timestamp and notice version to private order
 metadata, using the existing pickup contact. The flag does not send texts.
 Keep notice versions in Git and increment `SMS_CONSENT_VERSION` for wording changes.
 
-Before a future SMS launch, verify the metadata and original recipient survive
-payment on both hosted and gift-card orders using the same Square application.
-Never infer permission from a phone number, a previous order, or a draft.
-Missing or unverifiable consent must suppress SMS. Implement and test payment
-verification, number binding, opt-out handling, HELP, duplicate suppression
-and reply forwarding before enabling the program for customers.
+1. Leave the email webhook and its signing key alone. In the same Square app
+   add a **separate** subscription to `PUBLIC_BASE_URL/webhooks/square/sms`
+   (use the exact public HTTPS origin without a trailing slash). Select
+   `payment.created`, `payment.updated`, `order.updated`, `order.fulfillment.updated`.
+   Store its secret as `SQUARE_SMS_WEBHOOK_SIGNATURE_KEY`. Requires Orders
+   and Payments read access. No dashboard connection is used.
+2. Set the Twilio variables in .env.example as private environment settings.
+   Use one verified US toll-free number (+1 format) in a Messaging Service (MG).
+   Use a separate private Sync Service (IS, enable ACLs) for atomic 14-day
+   per-order/send-type claims. Check pricing for Sync and multipart SMS.
+   Do not rotate services during a rollout. Turn off link shortening/tracking.
+   Configure Twilio opt-out and HELP handling and set inbound messages to HTTP
+   POST `PUBLIC_BASE_URL/webhooks/twilio/incoming`. Verify the Auth Token is for
+   that same account. Resend forwards ordinary text replies to hello@pizzeriamari.com
+   using RESEND_FROM and RESEND_API_KEY. No auto-response or media forwarding.
+3. First use a **private** deployment: SMS_CONSENT_ENABLED shows choices to
+   everyone. Set SMS_ONLY_TO to your own +1 number (a filter, never a redirect).
+   Leave SMS_ALLOW_ALL=false and SMS_DRY_RUN=true. Set SMS_ENABLED,
+   SMS_ORDER_CONFIRMATION and SMS_ORDER_READY to true. Enable SMS_ORDER_FEEDBACK
+   only when every tool marks pickup completed at handoff, **not boxing**.
+   Adjust the legacy dashboard first or use Square directly. Feedback is scheduled
+   with Twilio 60 minutes after picked_up_at, not at the scheduled pickup time.
+4. Test a new opted-in checkout. Verify Square retained the signed metadata,
+   original recipient and reference, and check sms_preview logs. No Twilio
+   requests or reply forwarding in dry run. Test PREPARED (ready_at) then
+   COMPLETED (picked_up_at) directly in Square with the dashboard offline.
+   Verify that unpaid, refunded, stale and unchecked orders produce no texts.
+   A payment alone cannot trigger feedback. Already closed gift-card orders
+   may not support later transitions. No prep-start text. Pickup links use
+   the existing eligibility rules, including the 45-minute cutoff. Leave
+   PICKUP_LOCK_ON_RESERVED=false if new orders arrive as RESERVED.
+5. After approval, set SMS_DRY_RUN=false for a fresh one-number pilot. Check
+   delivery, pickup link, replies, duplicates, STOP/START/HELP and email.
+   A private reply includes order context only for a single verified match
+   in recent orders. Keep logs and inbox restricted. For a deliberate public
+   rollout on production only, clear SMS_ONLY_TO **and** set SMS_ALLOW_ALL=true.
+
+Failure policy: independent of checkout/email. Busy or unavailable before claim
+returns 503 for Square retry. After the claim, ambiguous sends are not retried;
+inspect sms_send_unconfirmed and Twilio logs. sms_accepted is not delivery.
+Monitor inbound failures in Twilio too. SMS_ENABLED=false stops new processing;
+also hide consent and cancel already scheduled messages in Twilio if necessary.
+Do not change the stable app secret: it binds consent and private pickup links.
 
 `PICKUP_SCHEDULE` is optional. For App Platform, enter raw JSON without shell or
 `.env` quote characters. The complete format and examples are in `README.md`.
@@ -92,7 +129,7 @@ Check health:
 curl --fail --show-error https://order.pizzeriamari.com/health
 ```
 
-It should report version `0.19.7` and `ordering_enabled: false`. The home page should show the Square fallback link.
+It should report version `0.19.8` and `ordering_enabled: false`. The home page should show the Square fallback link.
 
 Then run the Sandbox test matrix and these controlled Production transactions at the unadvertised URL:
 

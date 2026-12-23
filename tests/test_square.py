@@ -914,7 +914,8 @@ def test_square_inventory_ignores_legacy_count_when_tracking_is_disabled(
     )
 
     fixture.unflagged_inventory_ids.add("VAR_DRINK")
-    provider._cached_at = 0.0
+    # A newly booted CI runner's monotonic clock can still be below the TTL.
+    provider._cached_at -= provider.cache_seconds + 1
 
     response = square_app.test_client().get("/")
     item = provider.snapshot().items_by_id["VAR_DRINK"]
@@ -1051,7 +1052,7 @@ def test_square_inventory_failure_keeps_the_last_good_counts(square_app):
     assert first.items_by_id["VAR_DESSERT"].stock_count == 3
 
     square_app.square_fixture.inventory_error = True
-    provider._cached_at = 0.0
+    provider._cached_at -= provider.cache_seconds + 1
     refreshed = provider.snapshot()
 
     assert refreshed.items_by_id["VAR_DESSERT"].stock_count == 3
@@ -1110,7 +1111,7 @@ def test_page_picker_and_cart_edits_reuse_square_reads(square_app):
 
 def test_production_warmup_keeps_inventory_off_initial_page_load(square_app):
     square_app.square_fixture.inventory_counts["VAR_SIDE"] = 4
-    prepare_app_for_serving(square_app, version="0.19.7")
+    prepare_app_for_serving(square_app, version="0.19.8")
 
     def request_count(path: str) -> int:
         return sum(
@@ -1370,7 +1371,7 @@ def test_square_checkout_redirects_to_hosted_payment_and_confirms_return(square_
     assert handoff.status_code == 200
     assert b"Opening Square" in handoff.data
     assert b'id="square-checkout-link" href="https://sandbox.square.link/u/test-checkout"' in handoff.data
-    assert b"/static/square-redirect.js?v=0.19.7" in handoff.data
+    assert b"/static/square-redirect.js?v=0.19.8" in handoff.data
     assert "form-action 'self'" in handoff.headers["Content-Security-Policy"]
     handoff_javascript = client.get("/static/square-redirect.js").get_data(as_text=True)
     assert "window.location.replace(link.href)" in handoff_javascript
@@ -1726,7 +1727,12 @@ def test_sms_consent_only_on_explicit_per_order_choices(square_app, enabled, cho
     if expected is None:
         assert "metadata" not in order
     else:
-        assert order["metadata"] == {
+        recorded = order["metadata"].copy()
+        assert re.fullmatch("[a-f0-9]{64}", recorded.pop("sms_binding"))
+        assert recorded.pop("sms_original_at") == str(int(datetime.fromisoformat(
+            order["fulfillments"][0]["pickup_details"]["pickup_at"]
+        ).timestamp()))
+        assert recorded == {
             "sms_order_updates": expected[0], "sms_feedback": expected[1],
             "sms_consent_version": "1", "sms_consent_source": "web_checkout",
             "sms_consent_at": "2026-08-04T12:00:00-04:00",
