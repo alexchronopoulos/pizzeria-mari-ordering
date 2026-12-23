@@ -365,11 +365,8 @@ a { color: inherit; }
 .checkout-grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 30px; margin-top: 32px; align-items: start; }
 .checkout-form { padding: 24px; background: var(--paper); border: 3px solid var(--ink); }
 .checkout-form.sms-preview { display: grid; gap: 14px; margin: 20px 0; padding: 0; border: 0; }
-.sms-consent { display: grid; gap: 12px; padding: 16px; border: 2px solid var(--blue); }
-.sms-consent > strong { color: var(--blue); font: 500 1.14rem/1.25 var(--font-display); }
-.sms-consent .field-status { display: inline-block; padding: 4px 6px; background: var(--yellow); color: var(--ink); }
-.checkout-form .sms-consent label:not(.tip-choice) { font-size: .96rem; gap: 10px; line-height: 1.4; }
-.sms-consent p, .sms-consent .sms-links { margin: 0; font-size: .9rem; line-height: 1.5; }
+.sms-consent { display: grid; gap: 6px; }
+.sms-consent p, .sms-consent .sms-links { margin: 0 0 0 23px; font-size: .85rem; line-height: 1.4; }
 .checkout-form fieldset { display: grid; gap: 14px; margin: 0 0 28px; padding: 0; border: 0; }
 .checkout-form legend { margin-bottom: 13px; font: 500 1.35rem/1 var(--font-display); }
 .checkout-form label:not(.tip-choice) { display: grid; gap: 5px; font-size: .82rem; font-weight: 800; }

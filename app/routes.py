@@ -46,7 +46,7 @@ from .square import SquareAPIError, SquareConfigurationError, new_attempt_id
 storefront = Blueprint("storefront", __name__)
 
 # Update alongside the wording in _sms_consent.html; ignore stale forms.
-SMS_CONSENT_VERSION = "1"
+SMS_CONSENT_VERSION = "2"
 
 PLACEMENT_LABELS = {
     "whole": "Whole pie",

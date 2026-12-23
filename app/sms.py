@@ -51,7 +51,8 @@ def _permitted(phone):
 
 def _recipient(order, details, purpose):
     meta = order.get("metadata") or {}
-    if (meta.get("sms_consent_version") != SMS_CONSENT_VERSION
+    # Honor signed v1 choices on existing orders, never on new checkout forms.
+    if (meta.get("sms_consent_version") not in ("1", SMS_CONSENT_VERSION)
             or meta.get("sms_consent_source") != "web_checkout"
             or meta.get(purpose) != "true"):
         return None

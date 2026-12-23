@@ -13,7 +13,7 @@ from test_pickup_time import delivered, review, setup
 from app.sms import REPLY_PATH, SQUARE_PATH
 
 PHONE = "+15185550100"
-BOTH = {"sms_order_updates": "1", "sms_feedback": "1"}
+BOTH = {"sms_order_updates": "2", "sms_feedback": "2"}
 
 
 class Twilio:
@@ -120,8 +120,8 @@ def test_direct_square_ready_and_completed_without_dashboard():
     assert msg["SendAt"] == (now + timedelta(hours=1)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 @pytest.mark.parametrize("choices,expected", [
-    ({}, []), ({"sms_feedback": "1"}, ["feedback"]),
-    ({"sms_order_updates": "1"}, ["Confirmed", "ready"]),
+    ({}, []), ({"sms_feedback": "2"}, ["feedback"]),
+    ({"sms_order_updates": "2"}, ["Confirmed", "ready"]),
 ])
 def test_independent_opt_ins(choices, expected):
     app, sq, tw = shop(choices)
@@ -131,6 +131,30 @@ def test_independent_opt_ins(choices, expected):
         pickup["state"] = state
         pickup["pickup_details"][field] = app.config["TEST_NOW"].isoformat()
         assert fire(app, sq, "order.updated") == 204
+    assert len(tw.messages) == len(expected)
+    assert all(word in msg["Body"] for word, msg in zip(expected, tw.messages))
+
+
+@pytest.mark.parametrize("version,updates,feedback,expected", [
+    ("1", "true", "false", ["Confirmed"]),
+    ("1", "false", "true", ["private feedback"]),
+    ("1", "true", "true", ["Confirmed", "private feedback"]),
+    ("unknown", "true", "true", []),
+])
+def test_existing_orders_keep_only_their_original_permissions(version, updates, feedback, expected):
+    from app.routes import sms_binding
+
+    app, sq, tw = shop()
+    order = sq.created_order
+    meta = order["metadata"]
+    meta.update(sms_consent_version=version, sms_order_updates=updates, sms_feedback=feedback)
+    with app.app_context():
+        meta["sms_binding"] = sms_binding(order["reference_id"], PHONE, meta)
+    assert fire(app, sq) == 204
+    pickup, = order["fulfillments"]
+    pickup["state"] = order["state"] = "COMPLETED"
+    pickup["pickup_details"]["picked_up_at"] = app.config["TEST_NOW"].isoformat()
+    assert fire(app, sq, "order.updated") == 204
     assert len(tw.messages) == len(expected)
     assert all(word in msg["Body"] for word, msg in zip(expected, tw.messages))
 
