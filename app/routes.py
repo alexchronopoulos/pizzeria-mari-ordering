@@ -208,10 +208,12 @@ def _slots(
     day: date,
     menu: MenuSnapshot | None = None,
     counts: dict[str, int] | None = None,
+    *,
+    required_pizzas: int | None = None,
 ) -> list[dict]:
     menu = menu or _menu()
-    items_by_id = menu.items_by_id
-    required_pizzas = max(1, cart_totals(_cart(), items_by_id)["pizza_count"])
+    if required_pizzas is None:
+        required_pizzas = max(1, cart_totals(_cart(), menu.items_by_id)["pizza_count"])
     counts = _pizza_counts(menu) if counts is None else counts
     results = []
     for slot in pickup_slots_for_date(
@@ -1432,6 +1434,16 @@ def checkout_complete():
             )
         )
     selected = datetime.fromisoformat(pending["service_at"])
+    # The customer may already have moved pickup on another device. Use
+    # only the order already in hand; never fetch anything for this display.
+    if payment_mode == "hosted" and current_app.config["PICKUP_TIME_CHANGES_ENABLED"]:
+        for fulfillment in order_data.get("fulfillments", []):
+            if fulfillment.get("type") == "PICKUP":
+                raw = fulfillment.get("pickup_details", {}).get("pickup_at")
+                live = commerce._parse_datetime(raw)
+                if live and live.tzinfo:
+                    selected = live.astimezone(commerce.timezone)
+                break
     order = SimpleNamespace(
         id=order_data["id"],
         confirmation_code=order_data["id"][-8:].upper(),

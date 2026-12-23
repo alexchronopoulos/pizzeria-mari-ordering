@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Change pickup time | Pizzeria Mari{% endblock %}
+{% macro fields() %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="token" value="{{ token }}">
+{% endmacro %}
+{% block body %}
+<main class="confirmation-shell pickup-change">
+  {% if error %}
+    <h1>Unable to confirm pickup change</h1>
+    <p role="alert">{{ error }}</p>
+  {% elif start %}
+    <h1>Change pickup time</h1>
+    <p id="link-help">Open the complete link in your Pizzeria Mari confirmation email, including everything after the #.</p>
+    <noscript>Please enable JavaScript to open the link.</noscript>
+    <form id="lookup" method="post" hidden>
+      {{ fields() }}
+      <button class="button button-primary">See available times</button>
+    </form>
+    <script nonce="{{ csp_nonce }}">
+      const token = location.hash.slice(1);
+      history.replaceState(null, "", location.pathname);
+      if (/^[A-Za-z0-9_.-]{32,700}$/.test(token)) {
+        const form = document.getElementById("lookup");
+        form.elements.token.value = token;
+        form.hidden = false;
+        document.getElementById("link-help").textContent = "Checking available pickup times…";
+        form.requestSubmit();
+      }
+    </script>
+  {% else %}
+    <span class="eyebrow">{{ original.strftime('%A, %B %-d') }} · Troy, NY</span>
+    {% if success %}
+      <div class="confirmation-mark">✓</div>
+      <h1>Pickup time changed</h1>
+      <p class="confirmation-time">Your new pickup time is <strong>{{ target.strftime('%-I:%M %p') }}</strong>.</p>
+      <p>Save this time. Your original email and receipt will still show {{ original.strftime('%-I:%M %p') }}. No new email will be sent.</p>
+    {% elif review %}
+      <h1>Review pickup time</h1>
+      <div class="confirmation-details">
+        <span>Current time</span><strong>{{ original.strftime('%-I:%M %p') }}</strong>
+        <span>New time</span><strong>{{ target.strftime('%-I:%M %p') }}</strong>
+      </div>
+      <p>Nothing has changed yet. Your items and payment will stay the same.</p>
+      <form method="post">
+        {{ fields() }}
+        <input type="hidden" name="review" value="{{ review }}">
+        <button class="button button-primary">Confirm new pickup time</button>
+      </form>
+      <form method="post">
+        {{ fields() }}
+        <button class="button button-light">Choose another time</button>
+      </form>
+    {% else %}
+      <h1>Change pickup time</h1>
+      <p class="confirmation-time">Current pickup: <strong>{{ original.strftime('%-I:%M %p') }}</strong></p>
+      {% if choices %}
+        <p>Choose another time on the same day. Both times must be more than 45 minutes away. This link allows one change.</p>
+        <form method="post">
+          {{ fields() }}
+          <label for="target">New pickup time</label>
+          <select id="target" name="target" required>
+            <option value="">Select a time</option>
+            {% for iso, label in choices.items() %}<option value="{{ iso }}">{{ label }}</option>{% endfor %}
+          </select>
+          <button class="button button-primary">Review new time</button>
+        </form>
+      {% else %}
+        <p>No other times are available for your order that day. Your pickup time hasn’t changed.</p>
+      {% endif %}
+    {% endif %}
+  {% endif %}
+  <p class="pickup-help">Need help, including within 45 minutes of pickup or afterward?
+    Email <a href="mailto:hello@pizzeriamari.com">hello@pizzeriamari.com</a>,
+    message <a href="https://www.instagram.com/pizzeria_mari/">@pizzeria_mari</a>
+    or reply to your confirmation email.
+  </p>
+  <a href="{{ url_for('storefront.index') }}">Return to menu</a>
+</main>
+{% endblock %}

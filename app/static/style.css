@@ -398,6 +398,12 @@ a { color: inherit; }
 .order-summary > p { margin-bottom: 0; font-size: .78rem; opacity: .8; }
 
 .confirmation-shell { width: min(680px, calc(100% - 32px)); margin: 70px auto; padding: clamp(26px, 6vw, 55px); text-align: center; background: var(--paper); border: 3px solid var(--ink); box-shadow: 9px 9px 0 var(--ink); }
+.pickup-change { margin-block: clamp(24px, 6vw, 70px); overflow-wrap: anywhere; }
+.pickup-change form { margin-top: 16px; }
+.pickup-change select { display: block; margin: 8px auto 16px; width: 100%; max-width: 320px; font: inherit; padding: 12px; background: white; border: 2px solid var(--ink); }
+.pickup-change .button { width: 100%; max-width: 320px; }
+.pickup-change .confirmation-mark { margin-top: 18px; }
+.pickup-help { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
 .confirmation-mark { display: grid; place-items: center; width: 68px; height: 68px; margin: 0 auto 17px; color: var(--paper); background: var(--green); border: 3px solid var(--ink); border-radius: 50%; font-size: 2rem; }
 .confirmation-shell h1 { margin: 7px 0 12px; font: 500 clamp(2.3rem, 7vw, 4.2rem)/1 var(--font-display); }
 .confirmation-time { font-size: 1.12rem; }
