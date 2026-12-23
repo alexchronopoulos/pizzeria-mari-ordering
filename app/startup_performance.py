@@ -21,6 +21,10 @@ class StaleWhileRevalidateMenuProvider:
     def cached_snapshot(self):
         return self._provider.cached_snapshot()
 
+    def fresh_snapshot(self):
+        """Final pickup checks must read Square now, never a stale menu."""
+        return self._provider.fresh_snapshot()
+
     def snapshot(self):
         cached = self._provider.cached_snapshot()
         if cached is None:
