@@ -1682,6 +1682,23 @@ def test_sms_registration_pages_are_public_even_when_paused(square_app):
         assert client.post(path).status_code == 405
     assert b"Preview only" in result.data
     assert b'type="tel" disabled' in result.data
+    assert b'href="/sms-opt-in/example"' in result.data
+    assert not square_app.square_fixture.requests
+
+
+def test_sms_checkout_example_displays_inline_without_a_cart(square_app):
+    square_app.config.update(ORDERING_ENABLED=False, SMS_CONSENT_ENABLED=False)
+    client = square_app.test_client()
+    page = client.get("/sms-opt-in/example")
+    assert page.status_code == 200 and page.mimetype == "text/html"
+    assert "Content-Disposition" not in page.headers
+    assert b"<form" not in page.data and b" download" not in page.data
+    path = "/static/images/sms-checkout-opt-in.webp"
+    assert f'<img src="{path}"' in page.get_data(as_text=True)
+    image = client.get(path)
+    assert image.status_code == 200 and image.mimetype == "image/webp"
+    assert image.data[:4] == b"RIFF" and image.data[8:12] == b"WEBP"
+    assert client.post("/sms-opt-in/example").status_code == 405
     assert not square_app.square_fixture.requests
 
 

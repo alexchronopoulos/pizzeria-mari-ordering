@@ -43,6 +43,7 @@ policy and terms against actual business practices before publishing. The
 following public pages work without a cart, even with ordering paused:
 
 - https://order.pizzeriamari.com/sms-opt-in — preview of the checkout web form, not a signup endpoint
+- https://order.pizzeriamari.com/sms-opt-in/example — full checkout screenshot displayed inline for SMS verification
 - https://order.pizzeriamari.com/privacy — Privacy Policy
 - https://order.pizzeriamari.com/sms-terms — SMS Terms of Service
 
