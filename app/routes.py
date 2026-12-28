@@ -659,6 +659,11 @@ def sms_opt_in():
     return render_template("sms_opt_in.html", sms_version=SMS_CONSENT_VERSION)
 
 
+@storefront.get("/sms-opt-in/example")
+def sms_checkout_example():
+    return render_template("sms_checkout_example.html")
+
+
 @storefront.get("/health")
 def health():
     response = jsonify(

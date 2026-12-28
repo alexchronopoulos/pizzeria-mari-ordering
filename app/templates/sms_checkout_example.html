@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>SMS opt-in at checkout | Pizzeria Mari</title>
+    <style>
+      body { margin: 0; background: #fffef6; color: #191919; font: 1rem/1.5 system-ui, sans-serif; }
+      header { padding: 1rem; text-align: center; }
+      h1 { margin: 0; font-size: 1.3rem; }
+      p { margin: .35rem auto; max-width: 75ch; }
+      a { color: #005586; }
+      img { display: block; width: 100%; max-width: 1756px; height: auto; margin: auto; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Pizzeria Mari · SMS opt-in at checkout</h1>
+        <p>This screenshot shows a sample order. Both text options start unchecked.
+          Customers can select either, both or neither before continuing to payment.</p>
+        <a href="{{ url_for('storefront.sms_opt_in') }}">Read the opt-in wording</a> ·
+        <a href="{{ url_for('storefront.sms_terms') }}">SMS Terms of Service</a> ·
+        <a href="{{ url_for('storefront.privacy') }}">Privacy Policy</a>
+      </header>
+      <img src="{{ url_for('static', filename='images/sms-checkout-opt-in.webp') }}"
+           width="1756" height="2048"
+           alt="Full Pizzeria Mari checkout with a required pickup phone field, separate optional checkboxes for order updates and private feedback, and the Continue to Square button.">
+    </main>
+  </body>
+</html>
