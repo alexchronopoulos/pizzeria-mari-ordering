@@ -33,4 +33,5 @@ app = [
     "static/fonts/*.md",
     "static/fonts/*.otf",
     "static/images/*.png",
+    "static/images/*.webp",
 ]
